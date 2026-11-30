@@ -969,7 +969,7 @@ async function switchActiveUser(userId, autoSwitchWorkspace = true) {
       scopeBadge.textContent = `Scope: Programs Part Of (${user.program_names.length})`;
       scopeBadge.title = `Assigned Programs: ${user.program_names.join(", ")}`;
     } else if (user.role === "pm") {
-      scopeBadge.textContent = "Scope: All 5 Programs (LO Team - Read-Only)";
+      scopeBadge.textContent = `Scope: All ${allSystemPrograms.length || ""} Programs (LO Team - Read-Only)`.replace("  "," ");
       scopeBadge.title = "Views status, content, module names, class names and agendas with no edit access across all programs";
     } else if (user.role === "admin") {
       scopeBadge.textContent = "Scope: All Programs (Full Control)";
@@ -3401,7 +3401,7 @@ function formatCardText(text, sources, snippet, place) {
     out = out.replace(/\[\[VISUAL:\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/g, "");           // the visual sits in its place on the page; the marker is only for the writer
     out = out.replace(/\[\[FROM_SME:?\s*([^\]]*)\]\]/g, (m, need) => `<mark class="sme-gap">needed from the SME: ${need.trim() || "a fact"}</mark>`);
     out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-    out = out.replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, "$1<em>$2</em>");
+    out = out.replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1<em>$2</em>");
     out = out.replace(/`([^`\n]+)`/g, "<code>$1</code>");
     return out.replace(/\u0000(\d+)\u0000/g, (m, i) => holders[Number(i)]);
   };
@@ -3493,7 +3493,7 @@ function markdownToPlain(text) {
     .replace(/\[\[VISUAL:\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/g, "")
     .replace(/\[\[FROM_SME:?\s*([^\]]*)\]\]/g, (m, need) => `[needed from the SME: ${need.trim() || "a fact"}]`)
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1 ($2)")
-    .replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, "$1$2").replace(/`([^`\n]+)`/g, "$1");
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2").replace(/`([^`\n]+)`/g, "$1");
   for (const line of String(text || "").replace(/\r\n/g, "\n").split("\n")) {
     if (/^\s*```/.test(line)) { inFence = !inFence; out.push(""); continue; }
     if (inFence) { out.push("    " + line); continue; }
@@ -4105,7 +4105,7 @@ function renderCardsStream(cards) {
           <button type="button" class="script-card-action-btn script-card-edit-btn" onclick="openCardEditModal(${c.id})">
             Edit
           </button>
-          <button type="button" class="script-card-action-btn script-card-chat-btn" onclick="openChatAssistModal(${c.card_index}, '${escapeHtml(c.title).replace(/'/g, "\\'")}')">
+          <button type="button" class="script-card-action-btn script-card-chat-btn" onclick="openChatAssistModal(${c.card_index}, ${jsArg(c.title)})">
             Chat
           </button>
           <button type="button" class="script-card-action-btn script-card-undo-btn" ${c.undo_count ? "" : "disabled"} onclick="undoCardChange(${c.id})" title="${c.undo_count ? `Put back what this card said before its last change (${c.undo_count} saved)` : "Nothing to undo yet"}">
@@ -5435,6 +5435,11 @@ window.openVisualEditor = openVisualEditor;
 window.regenerateVisual = regenerateVisual;
 window.approveVisual = approveVisual;
 
+// a value that goes inside an onclick="..." attribute as a JS string: quoted for JS, then escaped for HTML, so a title like Today's Agenda cannot break the handler
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value === null || value === undefined ? "" : value)));
+}
+
 function escapeHtml(text) {
   if (text === null || text === undefined || text === false) return "";
   return String(text)
@@ -5700,7 +5705,7 @@ function renderCurriculumTree(tree, container) {
                 <button class="btn btn-primary tree-main-btn" onclick="openAddClassModal(${mod.id})">+ Add Class</button>
                 ${actionMenu([
                   ["Edit module", `openEditModuleModal(${mod.id})`],
-                  ["Upload syllabus", `openSyllabusModal(${mod.id}, '${escapeHtml(mod.name).replace(/'/g, "\\'")}')`],
+                  ["Upload syllabus", `openSyllabusModal(${mod.id}, ${jsArg(mod.name)})`],
                   ["Reassign to another track", `reassignModuleTrack(${mod.id}, ${trk.id})`],
                   ["Delete module", `openDeleteModuleModal(${mod.id})`, true]])}`}
               </div>
@@ -8859,7 +8864,7 @@ window.renderAdminScriptsTable = function (scripts, keepVisible) {
     const basis = { reported: "The charge reported by the AI provider for this script's calls", estimated: "Partly estimated from our price list: some calls were not priced by the provider", partial: "Incomplete: some calls had no price, so the real cost is higher" };
     const cost = s.cost_usd !== undefined
       ? `<div class="sa-cost-col" title="${escapeHtml(basis[s.cost_basis] || "")}">${s.cost_basis && s.cost_basis !== "reported" ? "~" : ""}$${s.cost_usd.toFixed(2)}</div>` : "";
-    const menu = actionMenu([["Copy link", `copyScriptLink('${escapeHtml(s.uuid)}')`], ["Delete script", `deleteScriptDirectly(${s.id}, '${escapeHtml(s.class_title).replace(/'/g, "\\'")}')`, true]]);
+    const menu = actionMenu([["Copy link", `copyScriptLink('${escapeHtml(s.uuid)}')`], ["Delete script", `deleteScriptDirectly(${s.id}, ${jsArg(s.class_title)})`, true]]);
     return `
       <div class="sa-row">
         <div class="sa-id">#${s.id}</div>

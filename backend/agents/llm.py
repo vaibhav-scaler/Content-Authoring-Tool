@@ -383,6 +383,12 @@ def _openrouter(messages: List[Dict[str, str]], system: Optional[str], max_token
         "temperature": temperature,
         "usage": {"include": True},          # ask OpenRouter to report what the call really cost
     }
+    # Sonnet 5.5 always reasons, and that hidden thinking counts against max_tokens: at the default effort a long request can
+    # use the whole limit on thinking and come back with no text ("returned an empty answer"). A low effort leaves the room
+    # for the answer. Set OPENROUTER_REASONING_EFFORT to low, medium or high to change it, or to "off" to send nothing.
+    effort = (os.getenv("OPENROUTER_REASONING_EFFORT") or "low").strip().lower()
+    if effort in ("low", "medium", "high"):
+        payload["reasoning"] = {"effort": effort}
 
     t0 = time.time()
     try:

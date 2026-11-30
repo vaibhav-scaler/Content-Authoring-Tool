@@ -16,12 +16,5 @@
     "onboarding_note": "No onboarding facts (PSP, attendance, FAQs, support contact, timings) were in the source. If the agenda asks for them, use [[FROM_SME: onboarding facts for this program]]."
   },
   "existing_animations": [],
-  "onboarding_cards": [
-    "Opening: AI already ran your morning",
-    "AI or Not game",
-    "Vocabulary sections, each with a simulator",
-    "Tooling comfort",
-    "Checkpoint quizzes with Why explanations",
-    "Wrap-up: decision framework, summary and links"
-  ]
+  "onboarding_cards": []
 }

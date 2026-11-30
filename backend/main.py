@@ -110,8 +110,32 @@ def _ensure_initial_curriculum_seeded():
         seed_database()
     except Exception as e:
         print(f"Warning: automatic curriculum seed encountered: {e}")
+    try:
+        from seed_curriculum import ensure_cybersecurity_program
+        ensure_cybersecurity_program()
+    except Exception as e:
+        print(f"Warning: Cyber Security program was not added: {e}")
 
 _ensure_initial_curriculum_seeded()
+
+
+def _heal_class_memories():
+    """A saved record of what an approved class taught can be empty (approved before records were written). Rebuild each such record from the approved script, so the next class is
+    never told that nothing is known. Safe to run on every start: records that already have content are left alone."""
+    try:
+        from agents.class_memory import heal_memory_ledgers
+        db = SyncSessionLocal()
+        try:
+            n = heal_memory_ledgers(db)
+            if n:
+                print(f"Rebuilt {n} empty class memory record(s) from approved scripts.")
+        finally:
+            db.close()
+    except Exception as e:
+        print(f"Warning: class memory repair skipped: {e}")
+
+
+_heal_class_memories()
 
 from fastapi.responses import JSONResponse
 from agents.llm import LLMUnavailable, bind_usage_script, call_llm_chat, call_llm_json, llm_configured
@@ -2382,14 +2406,8 @@ def _continuity_context(script, db: Session) -> dict:
     previous = None
     if past:
         last = past[-1]
-        approved = db.query(Script).filter(Script.class_id == last.id, Script.status == "GTG").order_by(Script.id.desc()).first()
-        try:
-            memory = json.loads(ledgers[last.id].summary_json) if last.id in ledgers and ledgers[last.id].summary_json else None
-        except ValueError:
-            memory = None
-        if not (memory and memory.get("points")):                      # no approved record: the class's newest draft stands in, and the screen says so
-            from agents.class_memory import latest_script_memory
-            memory = latest_script_memory(db, last.id, cls.title)
+        from agents.class_memory import previous_class_record
+        memory, approved = previous_class_record(db, last.id, cls.title, ledgers.get(last.id))
         previous = {"number": last.sequence_number, "title": last.title, "approved": approved is not None, "draft": bool(memory and memory.get("draft_status")),
                     "approved_by": approved.approved_by_name if approved is not None else None,
                     "approved_at": approved.approved_at.strftime("%Y-%m-%d") if approved is not None and approved.approved_at else None,
@@ -4194,6 +4212,24 @@ def _build_checklist(before: list, after: list, notes: list) -> list:
     return out
 
 
+def _planned_card_count(script) -> int:
+    """How many cards the outline plans (0 when there is no outline)."""
+    try:
+        return len(_outline_card_list(json.loads(script.outline_json))) if script.outline_json else 0
+    except ValueError:
+        return 0
+
+
+def _same_problem_key(problem: str):
+    """Reviewers of different lenses word the same problem differently. These are the problems that are known to be reported more than once, so they are merged by what they are about."""
+    low = (problem or "").lower()
+    if "[[code]]" in low or re.search(r"code (is|was) placed|code above|code that has not appeared", low):
+        return "code-placed-after-text"
+    if re.search(r"big-?o|o\(n\)", low):
+        return "big-o"
+    return None
+
+
 def _checklist_from_findings(findings: list) -> list:
     """Every problem a review found, blocker then major then minor, each once, as a to-do list the AI works through when the author asks for the fixes.
     A problem about the whole script has no card to rewrite, so it is marked as needing the author."""
@@ -4202,7 +4238,9 @@ def _checklist_from_findings(findings: list) -> list:
     out: list = []
     for f in sorted((f for f in findings if f.get("severity") in rank), key=lambda f: (rank[f["severity"]], str(f.get("card_id")))):
         card = f.get("card_id")
-        if any(str(g["card_id"]) == str(card) and (len(words(f.get("problem")) & words(g["problem"])) >= 5 or (f.get("rule") == g["rule"] and (f.get("problem") or "")[:50] == g["problem"][:50])) for g in out):
+        key = _same_problem_key(f.get("problem"))
+        if any(str(g["card_id"]) == str(card) and (len(words(f.get("problem")) & words(g["problem"])) >= 5 or (f.get("rule") == g["rule"] and (f.get("problem") or "")[:50] == g["problem"][:50])
+                                                     or (key and key == _same_problem_key(g["problem"]))) for g in out):
             continue
         out.append({"card_id": card, "rule": f.get("rule"), "severity": f["severity"], "problem": (f.get("problem") or "")[:170], "fix": (f.get("suggested_fix") or "")[:170],
                     "status": "todo" if str(card).isdigit() else "manual", "action": None})
@@ -4370,7 +4408,7 @@ def _run_review(script_id: int, _actor, db: Session, mode: str = "find", only_ca
         rule_review = as_review(check_script(cards_dicts, int(script.duration_minutes), agendas, outcomes, script.code_ratio,
                                              required_content=required_content, program_opening=opening, class_title=title,
                                              upcoming=continuity["upcoming"], known_terms=continuity["known_terms"], agenda_timing=agenda_timing_now,
-                                             language_agnostic=_untimed_agenda(script), previous_class=continuity["previous"] if (continuity["previous"] or {}).get("has_record") else None,
+                                             language_agnostic=_untimed_agenda(script), planned_cards=_planned_card_count(script), previous_class=continuity["previous"] if (continuity["previous"] or {}).get("has_record") else None,
                                              running_example=(json.loads(script.outline_json).get("running_example") if script.outline_json and isinstance(json.loads(script.outline_json), dict) else None)) + fit_findings)
         from agents.progress import add_partial
         add_partial(script_id, rule_review)
@@ -4972,8 +5010,12 @@ def delete_script(
         raise HTTPException(status_code=409, detail="A script that was approved, or is waiting for the Module Owner, cannot be deleted. Ask an administrator.")
 
     class_title = script.class_entity.title if script.class_entity else f"Script #{script_id}"
+    class_id = script.class_id
     db.delete(script)
     db.commit()
+    if not db.query(Script).filter(Script.class_id == class_id, Script.status == "GTG").first():          # no approved script is left for the class, so its saved record no longer describes anything
+        db.query(MemoryLedger).filter(MemoryLedger.class_id == class_id).delete(synchronize_session=False)
+        db.commit()
     return {"success": True, "message": f"Script #{script_id} ('{class_title}') deleted successfully."}
 
 
@@ -5679,8 +5721,18 @@ def sme_items(script_id: int, _actor: User = Depends(script_guard(False)), db: S
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
     kit = _opening_kit(script)
-    return {"items": collect_sme_items(_review_cards_dicts(db, script_id)),
+    items = collect_sme_items(_review_cards_dicts(db, script_id))
+    if any(_INTRO_FACTS in i["need"].lower() for i in items):                    # the instructor's introduction is asked for once: in Card 1, and the welcome takes the same words
+        items = [i for i in items if i["placeholder"] != _WELCOME_INTRO_MARKER]
+    for i in items:
+        if i["placeholder"] == _WELCOME_INTRO_MARKER:
+            i["need"] = "your introduction: your name, current role, years of experience, and one line on why you teach this"
+    return {"items": items,
             "kit_gaps": kit_required_items(kit)[1] if kit else []}
+
+
+_INTRO_FACTS = "instructor name"                                               # the need written on Card 1, the instructor's own facts
+_WELCOME_INTRO_MARKER = "[[FROM_SME: instructor introduction]]"                # where the approved welcome has the instructor say their introduction
 
 
 class SmeFillRequest(BaseModel):
@@ -5702,8 +5754,14 @@ def fill_sme_item(script_id: int, payload: SmeFillRequest, _actor: User = Depend
     card = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index == payload.card_index).first()
     if card is None or payload.placeholder not in (card.content_script or ""):
         raise HTTPException(status_code=404, detail="That placeholder is not on that card (it may already be filled).")
-    card.content_script = card.content_script.replace(payload.placeholder, value.replace("[[", "").replace("]]", ""))
+    clean = value.replace("[[", "").replace("]]", "")
+    card.content_script = card.content_script.replace(payload.placeholder, clean)
     card.is_approved = False
+    if _INTRO_FACTS in payload.placeholder.lower():                                # the same introduction goes into the welcome, so the SME writes it once
+        for other in db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index != payload.card_index).all():
+            if _WELCOME_INTRO_MARKER in (other.content_script or ""):
+                other.content_script = other.content_script.replace(_WELCOME_INTRO_MARKER, clean)
+                other.is_approved = False
     db.commit()
     return {"remaining": len(collect_sme_items(_review_cards_dicts(db, script_id)))}
 

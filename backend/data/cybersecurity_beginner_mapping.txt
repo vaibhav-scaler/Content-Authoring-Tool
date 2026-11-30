@@ -1,0 +1,299 @@
+# Scaler Cyber Security / Beginner Track (Beginner Deep Dive Curriculum): module and class mapping, as pasted by the program owner.
+# Format: "## <module> || <segment> || <duration in months>" starts a module (segment and duration optional);
+# "<class title> | <junction number> | <type>" is one class. The source gives no junction numbers, class types or durations.
+# Module boundaries are read from the pasted curriculum's section headings; check them with the Module Owner.
+
+## Fundamentals of Cybersecurity and DevOps
+Build & Ship: Your First 2 AI Apps | | -
+Results-Driven & Outcome-Focused AI App builder | | -
+AI Can Be Wrong: Verify Technical Answers Before Acting | | -
+How Computers Work: Hardware, Operating Systems, Binary & Hex | | -
+OSI Model & TCP/IP Suite | | -
+IP Addresses, MAC Addresses, Ports & Common Protocols | | -
+Everyday Network Services: DNS, DHCP, Email & Remote Access | | -
+How Websites Work: Browsers, Servers, URLs & Web Apps | | -
+HTML Basics: Pages, Links & Forms | | -
+JavaScript Basics: What Runs in Your Browser | | -
+Browser Developer Tools: Inspect, Console & Network Tab | | -
+Create a VM on your machine | | -
+
+## Scripting Basics for Cybersecurity and DevOps
+Python I: Variables, Data Types & Operators | | -
+Python II: Decisions & Loops | | -
+Python III: Functions, Lists & Dictionaries | | -
+Python IV: Scrape a log file using Python | | -
+Linux I: Command Line & File Management | | -
+Linux II: Users, Permissions & Processes | | -
+Linux III: Viewing, Searching & Combining Text | | -
+Windows I: Interface, Users, Services & Task Manager | | -
+Windows II: Built-in Security - Defender, Firewall, UAC & Updates | | -
+PowerShell Basics for Security Beginners | | -
+Databases & SQL I: Tables, SELECT & Filters | | -
+
+## Cybersecurity Fundamentals
+Cybersecurity Landscape: Domains, Roles & Career Paths | | -
+Cybersecurity Fundamentals | | -
+Threat Actors & Attack Types in Plain Language | | -
+Security Controls & Defence in Depth | | -
+Identity & Access Basics: Authentication, Authorization, Passwords & MFA | | -
+Everyday Cyber Hygiene: Passwords, Updates, Backups & Spotting Scams | | -
+Malware Fundamentals | | -
+Vulnerabilities, Exploits & Patching: The Basics | | -
+Logs & Monitoring Basics: Reading What Systems Record | | -
+How to Practise: Labs, CTFs & Note-Taking | | -
+Beginner Capstone: Build, Secure & Document a Lab Machine | | -
+
+## Think Like an Attacker and mitigate it
+Before You Hack: Ethics, Scope and Rules of Engagement | | -
+The Attacker's Mindset & VAPT Methodology | | -
+Threat Modeling: Find the Flaw Before the Hacker Does | | -
+Zero Trust Architecture: Never Trust, Always Verify | | -
+Network Attacks: ARP, DNS & DHCP Hijacking | | -
+How the Web Really Works: HTTP, HTTPS, Caching & Proxies | | -
+Browser Security: SOP, CORS & CSP | | -
+PKI, TLS & Certificate Trust | | -
+Packet Forensics with Wireshark & tcpdump | | -
+Network Recon with Nmap | | -
+AI-Powered Recon: From Raw Evidence to Attack Hypotheses | | -
+Network Detection Engineering with Zeek, Suricata & IDS/IPS | | -
+
+## OS & Infrastructure Security
+Linux Hardening: SELinux, AppArmor & SUID/SGID | | -
+Linux Privilege Escalation: User to Root | | -
+AI-Assisted Bash Auditing & Hunting | | -
+Windows Internals & the Registry | | -
+AI-Assisted PowerShell Threat Hunting | | -
+Sysinternals: Catching Malicious Processes | | -
+Active Directory: Mapping the Attack Surface | | -
+Kerberos & Authentication Attacks | | -
+AD Privilege Escalation: Finding Paths to Domain Admin | | -
+Defending Active Directory: Detect and Respond with Defender for Identity | | -
+OAuth, OIDC & SSO: Where Modern Identity Breaks | | -
+Entra ID, Conditional Access & Hybrid Identity | | -
+Attacking Microsoft 365: Token Theft, Consent Phishing & BEC | | -
+Credential Theft & Secrets Exposure | | -
+AI-Powered Identity Threat Detection: Spot the Account Before It Becomes the Breach | | -
+
+## Break the Web
+Web Recon: Mapping the Target | | -
+Authentication & Session Attacks | | -
+XSS: Hijacking the Browser | | -
+CSRF & Clickjacking | | -
+SQL Injection: Dumping the Database | | -
+NoSQL & Command Injection | | -
+Business Logic & Race Condition Exploits | | -
+SSRF: Turning Servers Against Themselves | | -
+HTTP Request Smuggling | | -
+Secure Coding & Input Validation: The Fix Side | | -
+JWT Attacks & Defenses | | -
+API Recon & OpenAPI Mapping | | -
+BOLA/IDOR: Breaking API Authorization | | -
+GraphQL & XXE Attacks | | -
+AI-Assisted AppSec: Pentesting & Code Review at Machine Speed | | -
+When AI Writes Vulnerable Code: Hallucinations, Insecure Patterns & Phantom Packages | | -
+AI Vulnerability Hunting: Build an AI Bug-Finding Pipeline for Your Own Application | | -
+
+## Secure the Container
+Under the Hood: Namespaces & cgroups | | -
+Docker Hardening | | -
+Container Breakouts: Escaping the Sandbox | | -
+Kubernetes Architecture: Control Plane, Nodes & etcd | | -
+Kubernetes Workloads: Pods, Deployments & Services | | -
+Kubernetes Networking & Ingress | | -
+Kubernetes Hardening & CIS Benchmarks | | -
+Kubernetes RBAC & Network Policies | | -
+Secrets & Admission Control with OPA/Kyverno | | -
+CSPM & CWPP: Cloud Posture at Scale with Defender for Cloud | | -
+CI/CD & Software Supply-Chain Attacks | | -
+Dependency Security: Know What You're Shipping | | -
+Infrastructure-as-Code Security | | -
+AI & Model Supply-Chain Security: Protect Code, Models and Dependencies | | -
+Securing AI Coding Agents & Shadow AI | | -
+
+## Cloud Networking, Security & AI Services (AWS)
+AWS VPC & Networking Basics | | -
+EC2 Hands-On: Secure Compute Foundations | | -
+ALB, NLB, TLS & End-to-End Encryption | | -
+CloudFront: Securing the Application Edge | | -
+Advanced AWS Networking & Attack Paths | | -
+CloudWatch: Build the Evidence Before the Incident | | -
+CloudTrail & Cloud Investigation: Who Did What? | | -
+IAM Deep Dive: Policies, Roles, STS & Federation | | -
+AWS Security: Identity & Network Defense | | -
+AWS KMS & Encryption at Rest: Key Policies, Grants & Envelope Encryption | | -
+Secrets Manager & Parameter Store: Rotation, Access Control & Leak Response | | -
+S3 Data Exposure: Public Buckets, Over-Broad Policies & Presigned URLs | | -
+AI-Enabled Cloud Threat Detection: From AWS Telemetry to Attack Story | | -
+AWS Security Hands-On: Attack, Detect & Remediate | | -
+FinOps in AWS | | -
+Generative AI on AWS | | -
+Event-Driven AWS Pipelines with Step Functions, Textract & Rekognition | | -
+MCP I: Fundamentals & Building a Kubernetes MCP Server | | -
+MCP II: Extending & Deploying the Kubernetes MCP Server | | -
+MCP III: Securing AI-to-Cloud Actions | | -
+
+## Run the SOC
+SOC Operations: From Alert to Investigation | | -
+Splunk for Security: From Raw Logs to Investigation with SPL | | -
+Microsoft Sentinel & KQL: Cloud-Native Detection and Investigation | | -
+Threat Hunting with AI: Find the Attack Before the Alert | | -
+EDR in Action: Hunt from Process to Endpoint with Defender for Endpoint | | -
+XDR, UEBA & Insider Threat Detection with Defender XDR | | -
+SOAR: Automate the Boring Work | | -
+AI-Powered Alert Triage: From 1,000 Alerts to the 10 That Matter | | -
+AI-Assisted Threat Intelligence: Turn Global Threat Data into Action | | -
+AI-Assisted Malware Analysis: Understand Suspicious Code Faster | | -
+Vulnerability Management at Machine Speed: CVSS, EPSS, KEV & Real Risk | | -
+From Vulnerability to Fix: AI-Assisted Prioritization, Patching & Verification | | -
+Ransomware: Attack Chain, Detection, Containment & Recovery | | -
+Incident Response: Live-Fire Playbook | | -
+Digital Forensics & Chain of Custody | | -
+BCP & DR: Recover the Business, Not Just the Server | | -
+The Security Playbook: NIST CSF, ISO 27001 & MITRE ATT&CK | | -
+Compliance: GDPR, HIPAA, PCI-DSS & India DPDP | | -
+India Regulatory Lab: DPDP, SEBI CSCRF & RBI | | -
+AI Governance & Regulation: NIST AI RMF, ISO 42001 and the EU AI Act | | -
+Quantifying Cyber & AI Risk: FAIR + Monte Carlo | | -
+SOC Capstone I: Detect & Investigate an Unknown Attack | | -
+SOC Capstone II: AI Gives the Wrong Answer | | -
+
+## Security in the AI Era
+GenAI Fundamentals for Security People | | -
+LLM Application Architecture | | -
+AI Threat Landscape: OWASP LLM Top 10 & MITRE ATLAS | | -
+Prompt Injection: Direct & Indirect | | -
+Jailbreaks & System-Prompt Leaks | | -
+AI Application Security: Securing the Whole Stack with Google SAIF | | -
+RAG Security | | -
+AI Agents: Loops, Tools & Orchestration | | -
+Agent & MCP Security | | -
+Adversarial AI & Data Poisoning | | -
+Guardrails & Monitoring | | -
+AI Incident Response: When Your LLM App or Agent Is Compromised | | -
+Security Data Engineering: Turn Logs into Signals AI Can Use | | -
+ML for Defenders: Classification, Baselines & Anomaly Detection | | -
+Can You Trust the Detector? False Positives, Drift, Evasion & Explainability | | -
+Agentic Defense: AI for the SOC | | -
+AI Red Teaming with garak, PyRIT & promptfoo | | -
+
+## Data Security & Privacy in the AI Era
+Data Security Foundations: Lifecycle, Classification & Crown Jewels | | -
+Data Discovery & DSPM: Find Sensitive Data with Amazon Macie | | -
+Encryption Beyond the Cloud Console: HSMs, BYOK & Tokenisation | | -
+Post-Quantum Readiness: Crypto Inventory & Migration | | -
+Database Security & Data Access Governance | | -
+Data Platform Security: Securing Data Lakes, Warehouses and Pipelines | | -
+Data Loss Prevention (DLP) Across Email, Endpoint & GenAI | | -
+Data Exfiltration: How Data Leaves and How to Catch It | | -
+Privacy Engineering: Pseudonymisation, Anonymisation, Differential, Privacy & Synthetic Data | | -
+Data Security for AI: DSPM for AI, Training Data, Memorisation & Unlearning | | -
+Data Retention, Deletion & Data Principal Rights: Engineering DPDP Consent and Erasure | | -
+Data Breach Capstone: Discover, Protect, Investigate, Notify | | -
+
+## Containers, Kubernetes & AI Infrastructure
+Docker Internals: Namespaces, cgroups & the OCI Runtime | | -
+Production Images: Multi-Stage Builds, Distroless, Caching & Trivy | | -
+GPU Containers: CUDA Images & the NVIDIA Container Toolkit | | -
+Advanced Scheduling: Affinity, Taints, Priority & Topology Spread | | -
+Scheduling GPUs on Kubernetes: GPU Operator, Device Plugins & GPU Node Pools | | -
+Multi-Tenant Namespaces: RBAC, ResourceQuotas & NetworkPolicies | | -
+Packaging LLMs: vLLM & Triton Serving Images | | -
+Self-Hosting Open LLMs: Deploying Hugging Face Models on Kubernetes | | -
+Inference Engineering: Batching, KV Cache, Quantization & GPU Utilization | | -
+GPU Sharing & Multi-Tenancy: Time-Slicing, MIG & Quotas | | -
+Autoscaling Inference: HPA, KEDA & Scale-to-Zero | | -
+Helm in Production: Charts, Values & Release Management | | -
+ML Batch & Training Workloads: Jobs, Kueue & Ray | | -
+MLOps on Kubernetes: Model Registry & Versioned Model Rollouts | | -
+Troubleshooting Bootcamp: From CrashLoopBackOff to GPU Failures | | -
+Project Day 1: Build | | -
+Project Day 2: Break | | -
+Project Day 3: Fix & Defend | | -
+
+## CI/CD, GitOps & Generative AI for DevOps
+Generative AI for DevOps: Where AI Fits, and Assistance vs Autonomy | | -
+Git Fundamentals: Commits, Branching, Rebase & Recovering from Mistakes | | -
+GitHub Collaboration: Pull Requests, Reviews & Repository Security | | -
+GitHub Actions Foundations: Workflows, Runners, Jobs & Artifacts | | -
+GitHub Actions Security: Secrets, OIDC & Pinned Actions | | -
+Advanced GitHub Actions: Reusable Workflows, Matrix Builds & Environments | | -
+AI in GitHub Actions: Model Access, Structured Output, Context & Cost | | -
+AI for Infrastructure as Code: Generate, Validate, Monitor | | -
+AI: Pipeline Failure-Triage Agent | | -
+AI: Code Review Agent with Guardrails & Cost Gates | | -
+AI: LLM Evaluations as a CI Quality Gate | | -
+Release: Versioning & Release Automation | | -
+Release: Artifacts & Promotion – Build Once, Promote Everywhere | | -
+Supply Chain in CI: SBOM, Cosign Signing & Provenance | | -
+Release: Branching, Hotfixes, Backports & Feature Flags | | -
+GitOps with Argo CD: Desired State & Reconciliation | | -
+Argo CD in Production: Sync Waves, Hooks, Drift & Rollback | | -
+Multi-Environment GitOps: ApplicationSets, Projects & Promotion | | -
+Progressive Delivery with Argo Rollouts: Canary, Blue/Green & Analysis | | -
+AI: Progressive Delivery for Models & Prompts | | -
+Harness Platform Tour: Pipelines, Delegates & Templates | | -
+AI: Harness AI DevOps Agent: Generated Pipelines, Failure Analysis & Verification | | -
+Enterprise AI Tooling: Selection, Guardrails, Auditing & ROI | | -
+Agent Memory & MCP: A Validated Memory Ledger and an MCP Server | | -
+AI-Assisted Incident Triage with Humans in Control | | -
+Multi-Agent Incident Response & Agent Observability | | -
+GitHub Actions Project: Production CI & Release for the Assistant | | -
+
+## CISO & Security Leadership
+The CISO Role & Your First 90 Days | | -
+Security Strategy & Roadmap | | -
+Security Metrics & Board Reporting | | -
+Budget & Business Cases | | -
+Policies & Exceptions | | -
+Third-Party & Vendor Risk | | -
+Architecture Review & Risk Acceptance | | -
+Building the Security Team | | -
+Security Awareness & Culture | | -
+Governing AI Adoption | | -
+Leading Through a Breach | | -
+
+## Enterprise Security Architecture
+Security Architecture Patterns & Reference Architectures | | -
+Security Architecture Transformation & Roadmapping | | -
+Capstone: Executive Tabletop & Board Briefing | | -
+
+## System Design
+System Design Foundations & Modern Infrastructure | | -
+Load Balancing, Consistent Hashing & Traffic Routing at Scale | | -
+Caching Systems: CDN, Backend Caches, Cache Invalidation | | -
+Case Study: Caching at Scale (Scaler Code Judge and Contest Leaderboards + AI Workloads) | | -
+Case Study: Caching Facebook News Feed | | -
+CAP / PACELC Theorem + Master-Slave Replication | | -
+SQL vs NoSQL + Sharding | | -
+Database Orchestration & Shard Creation | | -
+Case Study: Google Typeahead (How to Approach System Design Problems) | | -
+Case Study: Google Typeahead (Design and Optimizations) | | -
+NoSQL Internals: LSM Tree and Multi-Master | | -
+Case Study: Messaging Apps (FB Messenger, WhatsApp, Slack) | | -
+Messaging Queues: Apache Kafka & Zookeeper | | -
+Case Study: ElasticSearch (Full-Text Search) | | -
+Case Study: S3, HDFS (Large File Storage) | | -
+Case Study: Uber (Nearest Neighbor Search) | | -
+Case Study: Rate Limiter + Unique ID Generator (Infra) | | -
+Case Study: OTT Platform | | -
+Microservices 1 | | -
+Microservices 2 | | -
+Case Study: Ecommerce Platform (Microservices) | | -
+
+## Cloud Platform Engineering & SRE on AWS
+Terraform Fundamentals: Providers, Resources, Variables & Plan/Apply | | -
+Terraform State & Modules: Remote State, Locking & Reusable Code | | -
+Terraform in Production: Environments, CI Pipelines, Drift & Policy Checks | | -
+Amazon ECR & ECS on Fargate: Running Containers Without Servers | | -
+ECS in Production: Load Balancing, Autoscaling, Task Roles & Secrets | | -
+Amazon EKS Essentials: Clusters, Node Groups, VPC CNI & Add-ons | | -
+EKS Identity, Networking & Security: IRSA, Pod Identity & Load Balancer Controller | | -
+Scaling & Cost on AWS Containers: Karpenter, Spot & ECS vs EKS vs Lambda | | -
+Prometheus: Metrics, PromQL, Exporters & kube-prometheus-stack | | -
+Grafana & Alerting: Dashboards, Alertmanager, SLIs, SLOs & Error Budgets | | -
+Logs & Container Observability: Loki, CloudWatch Container Insights & Tracing Concepts | | -
+SRE in Practice: Incident Management, On-Call, Postmortems & Chaos Drills | | -
+Bash for DevOps I: Robust Scripting, Text Processing & Debugging | | -
+Bash for DevOps II: Linux Automation & Administration | | -
+Technical Interview Prep: DevOps, Cloud, Kubernetes, Terraform & Observability | | -
+Career Readiness: Resume, Portfolio, Behavioural Interviews & Certification Roadmap | | -

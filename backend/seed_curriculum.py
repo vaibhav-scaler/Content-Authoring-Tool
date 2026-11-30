@@ -33,6 +33,59 @@ def seed_default_users(session):
     session.commit()
     print("Default users seeded successfully.")
 
+CYBER_PROGRAM = {"name": "Cyber Security", "slug": "scaler-cyber-security",
+                 "description": "Cybersecurity, offensive and defensive security, cloud and AI security, SOC operations, CISO leadership"}
+CYBER_TRACK = "Beginner Track"
+CYBER_MAPPING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cybersecurity_beginner_mapping.txt")
+
+
+def ensure_cybersecurity_program(session=None) -> dict:
+    """Adds the Cyber Security program with its Beginner Track (modules and classes from data/cybersecurity_beginner_mapping.txt) when it is not in the database yet.
+    Safe on every start: a program that exists is left alone, so edits made in the app are never overwritten. Returns what was added."""
+    from sync_academy_mapping import parse_mapping
+    own = session is None
+    session = session or SyncSessionLocal()
+    try:
+        program = session.query(Program).filter_by(slug=CYBER_PROGRAM["slug"]).first()
+        if program is not None or not os.path.exists(CYBER_MAPPING):
+            return {}
+        program = Program(**CYBER_PROGRAM)
+        session.add(program)
+        session.flush()
+        track = Track(program_id=program.id, name=CYBER_TRACK, slug=slugify(CYBER_TRACK), mapped=True)   # mapped: the app lists the track's modules from the database, in this order
+        session.add(track)
+        session.flush()
+        n_modules = n_classes = 0
+        for pos, spec in enumerate(parse_mapping(CYBER_MAPPING), start=1):
+            module = Module(track_id=track.id, name=spec["name"], slug=slugify(spec["name"]), sequence_order=pos, is_locked=True, module_type="Core",
+                            segment=spec["segment"], duration_months=spec["months"])
+            session.add(module)
+            session.flush()
+            n_modules += 1
+            for idx, cs in enumerate(spec["classes"], start=1):
+                session.add(Class(
+                    module_id=module.id, sequence_number=idx, title=cs["title"], duration_minutes=90, class_type=cs["class_type"], module_type="Core",
+                    junction_number=cs["junction"],
+                    agendas=json.dumps([f"Conceptual Foundations of {cs['title']}", "Real-World Attack and Defence Scenarios",
+                                        "Hands-On Lab and Live Walkthrough", "Key Misconceptions, FAQs & Recap"]),
+                    learning_outcomes=f"Understand the core concepts and safe, authorised practice for {cs['title']}."))
+                n_classes += 1
+        session.commit()
+        for user_slugs in (("admin@scaler.com",), ("priya.pm@scaler.com",), ("suresh.mo@scaler.com",)):    # the default accounts that see every program
+            user = session.query(User).filter_by(email=user_slugs[0]).first()
+            if user is not None and program not in user.programs:
+                user.programs.append(program)
+        session.commit()
+        print(f"Cyber Security program added: {n_modules} modules, {n_classes} classes")
+        return {"modules": n_modules, "classes": n_classes}
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        if own:
+            session.close()
+
+
 def slugify(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r'[^\w\s-]', '', text)

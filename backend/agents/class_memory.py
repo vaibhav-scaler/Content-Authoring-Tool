@@ -122,16 +122,17 @@ def build_class_memory(title: str, cards: List[Dict[str, Any]], outline: Optiona
     }
 
 
-def latest_script_memory(db, class_id: int, next_class_title: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def latest_script_memory(db, class_id: int, next_class_title: Optional[str] = None, statuses=None, min_cards: int = 8, as_draft: bool = True) -> Optional[Dict[str, Any]]:
     """The record of what a class's NEWEST script teaches, for when the Module Owner has not approved one yet. The next class can still follow it, with the
-    text saying it is a draft that may change. None when the class has no script with enough written cards (8 or more) to say anything."""
+    text saying it is a draft that may change. None when the class has no script with enough written cards (8 or more) to say anything.
+    With statuses=["GTG"], min_cards=1 and as_draft=False it is the record of the class's APPROVED script, rebuilt from the script's own cards."""
     import json
     from models import Script, ScriptCard
-    rank = {"MO Approval": 0, "SME Review": 1, "Script WIP": 2}
+    rank = {st: n for n, st in enumerate(statuses)} if statuses else {"MO Approval": 0, "SME Review": 1, "Script WIP": 2}
     best = None
     for sc in db.query(Script).filter(Script.class_id == class_id, Script.status.in_(list(rank))).order_by(Script.id.desc()).all():
         rows = db.query(ScriptCard).filter(ScriptCard.script_id == sc.id).order_by(ScriptCard.card_index).all()
-        if sum(1 for r in rows if (r.content_script or "").strip()) < 8:
+        if sum(1 for r in rows if (r.content_script or "").strip()) < min_cards:
             continue
         if best is None or rank[sc.status] < rank[best[0].status]:
             best = (sc, rows)
@@ -151,8 +152,66 @@ def latest_script_memory(db, class_id: int, next_class_title: Optional[str] = No
     except ValueError:
         outline = None
     memory = build_class_memory(sc.custom_class_title or "", cards, outline if isinstance(outline, dict) else None, next_class_title)
-    memory["draft_status"] = sc.status
+    if as_draft:
+        memory["draft_status"] = sc.status
     return memory if memory.get("points") else None
+
+
+def approved_script_memory(db, class_id: int, next_class_title: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The record of what a class's APPROVED (GTG) script taught, rebuilt from the script itself. This is the safety net for a saved record that is empty or out of date
+    (an approval made before the record was written, or a script changed since): the next class must never be told "nothing is known" about a class that has an approved script."""
+    return latest_script_memory(db, class_id, next_class_title, statuses=["GTG", "Approved"], min_cards=1, as_draft=False)
+
+
+def previous_class_record(db, class_id: int, next_class_title: Optional[str], ledger) -> tuple:
+    """(record of what the class taught, its approved script or None), for the class that follows it.
+    - A class with an approved (GTG) script: the saved record, or, when that is empty, one rebuilt from the approved script itself.
+    - A class whose approved script was REOPENED for changes (no GTG script now): the record would be out of date, so the next class follows the newest draft, labelled as a draft;
+      with too little draft to say anything it keeps the old record, labelled as reopened.
+    - A class with no approved script and no saved record: its newest draft, or nothing."""
+    import json
+    from models import Script
+    approved = db.query(Script).filter(Script.class_id == class_id, Script.status == "GTG").order_by(Script.id.desc()).first()
+    saved = None
+    try:
+        saved = json.loads(ledger.summary_json) if ledger is not None and ledger.summary_json else None
+    except ValueError:
+        saved = None
+    saved = saved if isinstance(saved, dict) and saved.get("points") else None
+    if approved is not None:
+        return (saved or approved_script_memory(db, class_id, next_class_title) or latest_script_memory(db, class_id, next_class_title)), approved
+    draft = latest_script_memory(db, class_id, next_class_title)
+    if draft:
+        return draft, None
+    if saved:
+        return dict(saved, draft_status="Reopened for changes"), None
+    return None, None
+
+
+def heal_memory_ledgers(db) -> int:
+    """Rebuild, from the approved script, every saved record that is missing or has nothing in it. Returns how many were rebuilt. Safe to run again."""
+    import json
+    from models import Class, MemoryLedger, Script
+    from agents.memory_engine import save_memory_ledger
+    healed = 0
+    for sc in db.query(Script).filter(Script.status.in_(["GTG", "Approved"])).order_by(Script.id).all():
+        led = db.query(MemoryLedger).filter(MemoryLedger.class_id == sc.class_id).first()
+        try:
+            have = bool((json.loads(led.summary_json) if led is not None and led.summary_json else {}).get("points"))
+        except ValueError:
+            have = False
+        if have:
+            continue
+        cls = db.query(Class).filter(Class.id == sc.class_id).first()
+        nxt = db.query(Class).filter(Class.module_id == cls.module_id, Class.sequence_number > cls.sequence_number, Class.sequence_number < 1000).order_by(Class.sequence_number).first() if cls else None
+        memory = approved_script_memory(db, sc.class_id, nxt.title if nxt else None)
+        if not memory:
+            continue
+        pointer = memory.get("next_pointer") or (f"Next class: {nxt.title}." if nxt else "")
+        save_memory_ledger(db=db, class_id=sc.class_id, module_id=cls.module_id, terms=memory["terms"], abstractions=[a["name"] for a in memory["artefacts"]],
+                           analogy=memory["running_example"], cliffhanger=pointer or None, summary=memory)
+        healed += 1
+    return healed
 
 
 def render_previous_class(number: Any, title: str, memory: Optional[Dict[str, Any]], approved_by: Optional[str] = None) -> str:

@@ -107,3 +107,9 @@ backend/tests/
 
 # the live database (users, scripts): never committed
 backend/scripts.db
+
+# human-written reference scripts: internal content, never committed
+reference_scripts/
+
+# internal cost and analysis reports: never committed
+reports/

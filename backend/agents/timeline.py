@@ -90,7 +90,7 @@ def with_class_segments(outline_cards: List[Dict[str, Any]], timing: List[Dict[s
     if total <= 0:
         return timing
     opening = sum(secs(c) for c in outline_cards if c.get("card_type") in ("instructor_note", "welcome", "agenda") and not is_break_card(c))
-    has_intro = any(c.get("card_type") == "instructor_note" and not is_break_card(c) for c in outline_cards)             # only a track's first class has the instructor's introduction
+    has_intro = any((c.get("card_type") == "instructor_note" and not is_break_card(c)) or (c.get("card_type") == "welcome" and "introduc" in str(c.get("title") or "").lower()) for c in outline_cards)             # only a track's first class has the instructor's introduction
     first_teaching = next((n for n, c in enumerate(outline_cards) if c.get("card_type") in ("concept", "problem", "walkthrough", "quiz")), len(outline_cards))
     early_faqs, late_faqs = [], []
     for n, c in enumerate(outline_cards):

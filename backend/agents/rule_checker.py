@@ -248,8 +248,10 @@ def check_script(
     agenda_timing: Optional[List[Dict[str, Any]]] = None,
     running_example: Optional[str] = None,
     language_agnostic: bool = False,
+    planned_cards: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Every [auto] rule that can be judged from the stored cards. `cards` are dicts with card_index, title,
+    """Every [auto] rule that can be judged from the stored cards. `planned_cards` is how many cards the outline plans: while fewer are written, the checks of the
+    whole script (card count, minutes, quizzes, predicts, visuals, traces, code share) cannot be judged yet, so they are replaced by one note. `cards` are dicts with card_index, title,
     duration_mins, pedagogical_phase, content_script, code_snippet, quiz, sources, visual_type, visual_content."""
     out: List[Dict[str, Any]] = []
     if not cards:
@@ -320,7 +322,7 @@ def check_script(
                                     "Use the term without defining it again (one clause of reminder at most), and spend the time on what is new."))
 
         # ---- V2 the card picks up where the previous one stopped (not the first card, not a note or a quiz)
-        if before is not None and kind not in ("instructor_note", "quiz") and not (program_opening and cid == opening_card_id):
+        if before is not None and kind not in ("instructor_note", "quiz", "agenda") and not (program_opening and cid == opening_card_id):
             problem = continuity_problem(body, before, had_spoken_before)
             if problem:
                 tail = spoken_tail(before.get("content_script"), 35)
@@ -409,7 +411,7 @@ def check_script(
                 out.append(_finding(cid, "A3", "minor", f"The code was not run: {run.get('reason') or 'no runner'}", "Check it by hand, or install the runtime."))
 
         # ---- A3 code names a platform and version somewhere in the card
-        if c.get("code_snippet") and not language_agnostic and not re.search(r"\b\d+(\.\d+)+\b|\bv\d+\b|version", body + " " + (c.get("code_snippet") or ""), re.I):
+        if c.get("code_snippet") and not language_agnostic and not re.search(r"\b\d+(\.\d+)+\b|\bv\d+\b|version|\b(?:python|java|node(?:\.?js)?|go|ruby|php|kotlin|swift|c\+\+|typescript|sql)\s*[-]?\d+\b", body + " " + (c.get("code_snippet") or ""), re.I):
             out.append(_finding(cid, "A3", "major", "The code has no platform or version stated beside it.",
                                 "State the platform and version the code runs on."))
 
@@ -521,6 +523,11 @@ def check_script(
             if words and _ratio(words, _topic_words(tail)) < 0.5:
                 out.append(_finding(spoken[-1].get("card_index"), "K6", "minor", f"The last card does not say what the next class (\"{nxt['title']}\") covers.",
                                     "End the class with one or two sentences about the next class" + (f": {'; '.join(nxt['items'][:4])}." if nxt.get("items") else ", by name only: its agenda is not written yet.")))
+    if planned_cards and len(cards) < planned_cards:
+        whole_script = {"S1", "S4", "E1", "E2", "R4", "R6", "S7"}
+        out = [f for f in out if not (str(f.get("card_id")) == "all" and f.get("rule") in whole_script)]
+        out.append(_finding("all", "S1", "minor", f"Only {len(cards)} of the {planned_cards} planned cards are written, so the checks of the whole script (card count, minutes, quizzes, predict moments, diagrams, traces) have not been run.",
+                            "Write the remaining cards, then run the review again."))
     return out
 
 
@@ -774,7 +781,9 @@ def check_script_craft(cards: List[Dict[str, Any]], running_example: Optional[st
         note_body = re.sub(r"\[\[[^\]]*\]\]", " ", body) if kind == "instructor_note" else ""
         for label, text in (("stage cue", cue), ("note", note_body)):
             if len(_sentences(text)) > 2:
-                out.append(_finding(cid, "R10", "minor", f"The instructor {label} has {len(_sentences(text))} sentences; keep it to 1 or 2.", "Cut it to the delivery hints only."))
+                out.append(_finding(cid, "R10", "minor", f"The instructor {label} has {len(_sentences(text))} sentences; keep it to 1 or 2.",
+                                    "Cut it to the delivery hints only." if label == "stage cue" else
+                                    "If this card is meant to be said aloud and teach something, its type is wrong: change it to Concept and keep the text. If it really is a note, cut it to the delivery hints only."))
                 break
     # R11 the recap is one visual mental model
     recaps = [c for c in cards if _kind(c) == "recap"]
@@ -1218,9 +1227,20 @@ def strip_card_headers(text: Optional[str]) -> str:
     return _HEADER_LINE.sub("", text or "").lstrip("\n")
 
 
+_CODE_SPANS = re.compile(r"(```.*?```|`[^`\n]+`)", re.S)
+_STAR_SUM = re.compile(r"(?<=\d) \* (?=\d)")
+
+
+def say_sums_in_words(text: str) -> str:
+    """The instructor reads "5 * 4 * 3" aloud, and the page reads the stars as italics and shows "5 4 3". Spoken text says "5 times 4 times 3". Code (fenced or in backticks) is left as it is."""
+    if "*" not in (text or ""):
+        return text
+    return "".join(part if i % 2 else _STAR_SUM.sub(" times ", part) for i, part in enumerate(_CODE_SPANS.split(text)))
+
+
 def clean_spoken(text: Optional[str]) -> str:
-    """A freshly written card's text, tidied before it is saved: model label lines and non-breaking characters removed, and no em dashes (R8)."""
-    out = normalise_typography(strip_card_headers(text))
+    """A freshly written card's text, tidied before it is saved: model label lines and non-breaking characters removed, no em dashes (R8), and sums said in words."""
+    out = say_sums_in_words(normalise_typography(strip_card_headers(text)))
     return out.replace(" " + EM_DASH + " ", ", ").replace(EM_DASH, ", ")
 
 
@@ -1264,7 +1284,7 @@ def fix_automatically(cards: List[Dict[str, Any]]) -> int:
             if isinstance(val, str):
                 new = normalise_typography(val).replace(" " + EM_DASH + " ", ", ").replace(EM_DASH, ", ")
                 if key == "content_script":
-                    new = split_long_paragraphs(strip_card_headers(new))
+                    new = split_long_paragraphs(say_sums_in_words(strip_card_headers(new)))
                 if new != val:
                     c[key] = new
                     changed += 1

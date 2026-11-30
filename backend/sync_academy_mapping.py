@@ -26,7 +26,10 @@ from datetime import datetime
 
 from sqlalchemy import text
 
-from database import DB_FILE, SyncSessionLocal, sync_engine
+import database
+from database import SyncSessionLocal, sync_engine
+
+DB_FILE = getattr(database, "DB_FILE", None)      # absent when DATABASE_URL points at Postgres; only the --apply backup needs it
 from models import Class, Module, Program, Script, Track
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))

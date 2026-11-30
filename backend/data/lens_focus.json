@@ -127,6 +127,31 @@
         ]
       },
       "default_level": "beginner"
+    },
+    {
+      "name": "Cyber Security",
+      "match": [
+        "cyber"
+      ],
+      "lenses": {
+        "technical_accuracy": [
+          "P1: Tool names, commands, flags, CVE and framework references (OWASP, MITRE ATT&CK, NIST) are exact and current for the stated version.",
+          "P2: Every attack technique is shown only against a lab machine or an authorised target the class names, and is paired with how to detect or fix it."
+        ],
+        "learner_clarity": [
+          "P3: Each security term (exploit, payload, CVE, IOC) is defined in plain words before it is used, and the learner is told what they should see when a step works."
+        ],
+        "intermediate_clarity": [
+          "P4: The card says what a defender or an analyst sees in the logs when this attack happens."
+        ],
+        "advanced_depth": [
+          "P5: Real-world limits are covered: false positives, evasion, scope and legal boundaries."
+        ],
+        "syllabus_and_rules": [
+          "P6: Hands-on steps run on a local VM or a free-tier lab the class names, never on a live or third-party system."
+        ]
+      },
+      "default_level": "beginner"
     }
   ]
 }

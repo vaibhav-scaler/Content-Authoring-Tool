@@ -503,15 +503,8 @@ def gather_block_a(
     previous_class = None
     if past:
         last = past[-1]
-        ledger = ledgers.get(last.id)
-        try:
-            memory = json.loads(ledger.summary_json) if ledger is not None and ledger.summary_json else None
-        except ValueError:
-            memory = None
-        approved = (db.query(Script).filter(Script.class_id == last.id, Script.status == "GTG").order_by(Script.id.desc()).first())
-        if not (isinstance(memory, dict) and memory.get("points")):          # no approved record: follow the class's newest draft, labelled as a draft
-            from agents.class_memory import latest_script_memory
-            memory = latest_script_memory(db, last.id, cls.title)
+        from agents.class_memory import previous_class_record
+        memory, approved = previous_class_record(db, last.id, cls.title, ledgers.get(last.id))
         previous_class = {"number": last.sequence_number, "title": last.title, "memory": memory if isinstance(memory, dict) else None,
                           "approved": approved is not None, "approved_by": approved.approved_by_name if approved is not None else None}
 
