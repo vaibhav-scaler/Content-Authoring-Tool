@@ -300,19 +300,32 @@ function setupEventListeners() {
   document.getElementById("moduleSelect").addEventListener("change", onModuleChange);
   document.getElementById("classSelect").addEventListener("change", onClassChange);
 
-  // Sliders
-  const mixSlider = document.getElementById("mixSlider");
-  const mixVal = document.getElementById("mixVal");
-  mixSlider.addEventListener("input", (e) => {
-    mixVal.textContent = `${e.target.value}% Beg / ${100 - e.target.value}% Adv`;
-    e.target.classList.remove("gen-unset"); document.getElementById("mixError")?.classList.add("hidden");
-  });
-
-  const codeSlider = document.getElementById("codeRatioSlider");
-  const codeVal = document.getElementById("codeRatioVal");
-  codeSlider.addEventListener("input", (e) => {
-    codeVal.textContent = `${e.target.value}% Code / ${100 - e.target.value}% Theory`;
-    e.target.classList.remove("gen-unset"); document.getElementById("codeError")?.classList.add("hidden");
+  // Sliders: each has a two-colour bar that shows the split, so what is chosen is clear at a glance
+  const splitControls = [
+    { slider: "mixSlider", val: "mixVal", bar: "mixBar", err: "mixError", a: "Beginner", b: "Advanced", short: (v) => `${v}% beginner` },
+    { slider: "codeRatioSlider", val: "codeRatioVal", bar: "codeBar", err: "codeError", a: "Code", b: "Theory", short: (v) => `${v}% of cards` },
+  ];
+  const refreshSplit = (c) => {
+    const sl = document.getElementById(c.slider), bar = document.getElementById(c.bar), val = document.getElementById(c.val);
+    if (!sl || !bar || !val) return;
+    const unset = sl.classList.contains("gen-unset"), v = parseInt(sl.value);
+    bar.classList.toggle("unset", unset);
+    const [ba, bb] = bar.children;
+    ba.style.width = unset ? "100%" : v + "%"; bb.style.width = unset ? "0%" : (100 - v) + "%";
+    // a wide segment names itself, a narrow one shows only its percentage, a sliver shows nothing (hover shows it)
+    const say = (name, pct) => pct >= 40 ? `${name} ${pct}%` : pct >= 12 ? `${pct}%` : "";
+    ba.textContent = unset ? "Not set yet" : say(c.a, v); bb.textContent = unset ? "" : say(c.b, 100 - v);
+    ba.title = unset ? "" : `${c.a} ${v}%`; bb.title = unset ? "" : `${c.b} ${100 - v}%`;
+    val.textContent = unset ? "Not set" : c.short(v);
+  };
+  window.refreshSplitBars = () => splitControls.forEach(refreshSplit);
+  splitControls.forEach(c => {
+    const sl = document.getElementById(c.slider);
+    sl.addEventListener("input", (e) => {
+      e.target.classList.remove("gen-unset"); document.getElementById(c.err)?.classList.add("hidden");
+      refreshSplit(c);
+    });
+    refreshSplit(c);
   });
 
   const durationSelect = document.getElementById("durationSelect");
@@ -1552,6 +1565,7 @@ function resetGeneratorForm() {
     document.getElementById(valId).textContent = "Not set"; document.getElementById(errId)?.classList.add("hidden");
   };
   set("mixSlider", "mixVal", "mixError", 70); set("codeRatioSlider", "codeRatioVal", "codeError", 20);
+  if (window.refreshSplitBars) window.refreshSplitBars();
 }
 
 // Anything entered on the generator page that has not been turned into an outline yet

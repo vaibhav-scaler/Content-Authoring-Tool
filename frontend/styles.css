@@ -5251,3 +5251,19 @@ body.dark-theme .hp-google-signin { background: #fff; color: #1f2937; }
 
 /* Undo and Redo on a script card */
 .script-card-action-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* a one-line plain explanation under a control, so its scale is clear before the author moves it */
+.gen-hint { font-size: 0.8rem; line-height: 1.35; color: var(--text-muted); margin: 0 0 8px; }
+
+/* difficulty mix and code share: a bar that shows the split */
+.gen-bar { display: flex; height: 30px; border-radius: 8px; overflow: hidden; margin: 0 0 10px; font-size: 0.8rem; font-weight: 600; color: #fff; }
+.gen-bar span { display: flex; align-items: center; padding: 0 10px; white-space: nowrap; overflow: hidden; transition: width .15s ease; }
+.gen-bar-a { background: #0284c7; }
+.gen-bar-b { background: #7c3aed; justify-content: flex-end; }
+#codeBar .gen-bar-a { background: #0d9488; }
+#codeBar .gen-bar-b { background: #64748b; }
+.gen-bar.unset .gen-bar-a { background: rgba(148, 163, 184, 0.28); color: var(--text-muted, #64748b); font-weight: 500; }
+.gen-bar.unset .gen-bar-a, #codeBar.unset .gen-bar-a { background: rgba(148, 163, 184, 0.28); color: var(--text-muted, #64748b); font-weight: 500; }
+.gen-bar.unset .gen-bar-b { display: none; }
+.gen-bar span:empty { padding: 0; }
+.gen-bar-b { justify-content: flex-start; }

@@ -14,7 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=43.1">
+  <link rel="stylesheet" href="styles.css?v=43.6">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -386,8 +386,10 @@
                   <label for="mixSlider">Difficulty mix <span class="req">*</span></label>
                   <span id="mixVal" class="slider-val">Not set</span>
                 </div>
-                <input type="range" id="mixSlider" min="10" max="90" value="70" class="range-slider gen-unset" required>
-                <div class="gen-scale"><span>More beginner</span><span>More advanced</span></div>
+                <div class="gen-hint">How much of the class is for beginners and how much is advanced. Drag the slider to set it.</div>
+                <div id="mixBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
+                <input type="range" id="mixSlider" min="0" max="100" step="5" value="70" class="range-slider gen-unset" required>
+                <div class="gen-scale"><span>0% beginner</span><span>100% beginner</span></div>
                 <div id="mixError" class="rev-error hidden">Set the difficulty mix: move the slider to choose how much of the class is beginner.</div>
               </div>
               <div class="form-group">
@@ -395,8 +397,10 @@
                   <label for="codeRatioSlider">Code share <span class="req">*</span></label>
                   <span id="codeRatioVal" class="slider-val">Not set</span>
                 </div>
-                <input type="range" id="codeRatioSlider" min="0" max="60" value="20" class="range-slider gen-unset" required>
-                <div class="gen-scale"><span>Less code</span><span>More code</span></div>
+                <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams.</div>
+                <div id="codeBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
+                <input type="range" id="codeRatioSlider" min="0" max="60" step="5" value="20" class="range-slider gen-unset" required>
+                <div class="gen-scale"><span>0% of cards</span><span>60% of cards</span></div>
                 <div id="codeError" class="rev-error hidden">Set the code share: move the slider to choose how many cards include code.</div>
               </div>
             </div>
@@ -1768,7 +1772,7 @@
   </div>
 
   <script src="code_trace.js?v=2.0"></script>
-  <script src="app.js?v=71.4"></script>
+  <script src="app.js?v=71.9"></script>
 </body>
 
 </html>
