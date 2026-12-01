@@ -9445,6 +9445,8 @@ function usageShowError(message) {
 
 async function loadApiUsageData() {
   const modal = document.getElementById("apiUsageModal");
+  const statsTab = document.getElementById("usageStatsBody");
+  if (modal && !modal.classList.contains("hidden") && statsTab && !statsTab.classList.contains("hidden")) loadUsageStats();
   const modalOpen = !!modal && !modal.classList.contains("hidden");
   const daysEl = document.getElementById("usageDays");
   const days = daysEl ? Number(daysEl.value || 0) : 0;
@@ -9601,6 +9603,118 @@ async function loadApiUsageData() {
     usageSetText("apiUsageBadge", "n/a");
   }
 }
+
+// ---- Models & agents (statistics tab) ----
+window.showUsageTab = function (tab) {
+  const stats = tab === "stats";
+  const main = document.getElementById("usageMainBody");
+  const side = document.getElementById("usageStatsBody");
+  if (main) main.classList.toggle("hidden", stats);
+  if (side) side.classList.toggle("hidden", !stats);
+  const a = document.getElementById("usageTabUsage");
+  const b = document.getElementById("usageTabStats");
+  if (a) a.className = `btn ${stats ? "btn-secondary" : "btn-primary"}`;
+  if (b) b.className = `btn ${stats ? "btn-primary" : "btn-secondary"}`;
+  if (stats) loadUsageStats();
+};
+
+function statsShortModel(id) {
+  const name = String(id || "").replace(/^[^/]+\//, "").replace(/-/g, " ").replace(/(\d) (\d)/g, "$1.$2");
+  return name.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+function statsCard(label, value, note) {
+  return `<div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; background: #fff; min-width: 0;">
+    <div style="font-size: 0.72rem; font-weight: 600; text-transform: uppercase; color: #64748b;">${escapeHtml(label)}</div>
+    <div style="font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-top: 4px; overflow-wrap: anywhere;">${escapeHtml(value)}</div>
+    <div style="font-size: 0.74rem; color: #64748b; margin-top: 2px;">${escapeHtml(note || "")}</div></div>`;
+}
+
+function statsTable(head, rowsHtml, empty) {
+  const th = head.map((h) => `<th style="padding: 9px 12px;">${escapeHtml(h)}</th>`).join("");
+  return `<div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow-x: auto; margin-bottom: 22px;">
+    <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: left;">
+    <thead style="background: #f1f5f9; color: #475569; font-weight: 600;"><tr>${th}</tr></thead>
+    <tbody>${rowsHtml || usageEmptyRow(head.length, empty || "Nothing to show.")}</tbody></table></div>`;
+}
+
+function statsHeading(text, note) {
+  return `<div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; gap: 12px;">
+    <h4 style="margin: 0; font-size: 0.95rem; font-weight: 700; color: #1e293b;">${escapeHtml(text)}</h4>
+    <span style="font-size: 0.76rem; color: #64748b; text-align: right;">${escapeHtml(note || "")}</span></div>`;
+}
+
+async function loadUsageStats() {
+  const box = document.getElementById("statsContent");
+  const err = document.getElementById("statsError");
+  const days = Number((document.getElementById("usageDays") || {}).value || 0);
+  if (!box) return;
+  try {
+    const res = await fetch(`${API_BASE}/llm/stats?days=${days}`);
+    if (!res.ok) throw new Error(`The server answered ${res.status}`);
+    const d = await res.json();
+    if (err) err.classList.add("hidden");
+    const k = d.key || {};
+    const bud = d.budget || {};
+    const td = "padding: 8px 12px; border-top: 1px solid #f1f5f9; vertical-align: top;";
+
+    const cards = [
+      statsCard("Default model", statsShortModel(d.default_model), `Reasoning effort: ${d.reasoning_effort}`),
+      statsCard("Key spending limit", k.available && k.limit_usd != null ? usageMoney(k.limit_usd, 2) : "n/a",
+        k.available ? `${usageMoney(k.remaining_usd, 2)} left${k.expires_at ? `, expires ${String(k.expires_at).slice(0, 10)}` : ""}` : (k.reason || "")),
+      statsCard("Tool budget (all time)", bud.limit_usd ? `${usageMoney(bud.spent_usd, 2)} of ${usageMoney(bud.limit_usd, 0)}` : "No cap",
+        bud.limit_usd ? `${usageMoney(bud.remaining_usd, 2)} left before calls stop` : ""),
+      statsCard("Calls and cost", `${usageNum(d.total_calls)} calls`, usageMoney(d.total_cost, 2) + (d.days ? ` in the last ${d.days} days` : " all time")),
+    ].join("");
+
+    const modelRows = (d.models || []).map((m) => {
+      const used = (m.agents || []);
+      const tag = m.default ? ` <span style="background:#dcfce7;color:#166534;border-radius:4px;padding:1px 6px;font-size:0.7rem;">default</span>` : "";
+      const money = (v) => (v == null ? "?" : usageMoney(v, 2));
+      return `<tr><td style="${td} font-weight: 600;">${escapeHtml(statsShortModel(m.id))}${tag}<div style="font-weight:400;color:#94a3b8;font-size:0.72rem;">${escapeHtml(m.id)}</div></td>
+        <td style="${td}">${money(m.input_per_million)}</td><td style="${td}">${money(m.output_per_million)}</td>
+        <td style="${td}">${m.context ? usageNum(m.context) : "?"}</td><td style="${td}">${m.max_output ? usageNum(m.max_output) : "?"}</td>
+        <td style="${td}">${used.length ? `<strong>${used.length}</strong> <span style="color:#64748b;">${escapeHtml(used.join(", "))}</span>` : '<span style="color:#94a3b8;">not used</span>'}</td></tr>`;
+    }).join("");
+
+    const groupRows = (d.groups || []).map((g) => `<tr><td style="${td} font-weight: 600;">${escapeHtml(g.group)}<div style="font-weight:400;color:#94a3b8;font-size:0.72rem;">${escapeHtml(g.description)}</div></td>
+      <td style="${td}">${g.agents}</td><td style="${td}">${usageNum(g.calls)}</td><td style="${td}">${usageMoney(g.cost, 2)}</td>
+      <td style="${td} min-width: 140px;"><div style="display:flex;align-items:center;gap:8px;"><div style="flex:1;height:8px;background:#f1f5f9;border-radius:4px;overflow:hidden;"><div style="height:100%;width:${Math.min(100, g.share_percent)}%;background:#6366f1;"></div></div><span style="width:44px;text-align:right;">${g.share_percent}%</span></div></td></tr>`).join("");
+
+    let lastGroup = "";
+    const agentRows = (d.agents || []).map((a) => {
+      const sep = a.group !== lastGroup ? `<tr><td colspan="8" style="padding: 6px 12px; background: #f8fafc; font-weight: 700; color: #475569; font-size: 0.76rem;">${escapeHtml(a.group)}</td></tr>` : "";
+      lastGroup = a.group;
+      const idle = a.calls === 0 ? ' style="color:#94a3b8;"' : "";
+      return `${sep}<tr${idle}><td style="${td} font-weight: 600;">${escapeHtml(a.agent)}</td>
+        <td style="${td}">${escapeHtml(a.role)}<div style="color:#94a3b8;font-size:0.72rem;">Runs: ${escapeHtml(a.where || "-")} | Limit: ${escapeHtml(a.max_tokens || "-")}</div></td>
+        <td style="${td}">${escapeHtml(statsShortModel(a.model))}<div style="color:#64748b;font-size:0.72rem;">${escapeHtml(a.why || "")}</div></td><td style="${td}">${usageNum(a.calls)}${a.errors ? ` <span style="color:#b91c1c;">(${a.errors} failed)</span>` : ""}</td>
+        <td style="${td}">${a.calls ? usageMoney(a.avg_cost_per_call, 4) : "-"}</td>
+        <td style="${td}">${a.calls ? `${usageNum(a.avg_prompt_tokens)} / ${usageNum(a.avg_completion_tokens)}` : "-"}</td>
+        <td style="${td}">${usageMoney(a.total_cost, 2)}</td><td style="${td}">${a.share_percent}%</td></tr>`;
+    }).join("");
+
+    const groupNames = (d.groups || []).map((g) => g.group);
+    const scriptRows = (d.scripts || []).map((s) => `<tr><td style="${td}">#${s.script_id} ${escapeHtml(s.title)}</td>
+      ${groupNames.map((g) => `<td style="${td}">${s.by_group[g] ? usageMoney(s.by_group[g], 2) : "-"}</td>`).join("")}
+      <td style="${td} font-weight: 700;">${usageMoney(s.total, 2)}</td></tr>`).join("");
+
+    box.innerHTML = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 22px;">${cards}</div>
+      ${statsHeading("Models this key can use", "Prices are per 1 million tokens. Context and output are in tokens.")}
+      ${statsTable(["Model", "Input", "Output", "Context", "Max output", "Agents using it"], modelRows, k.available ? "No models." : (k.reason || "The model list is not available."))}
+      ${statsHeading("Cost by stage", "Where the money goes")}
+      ${statsTable(["Stage", "Agents", "Calls", "Cost", "Share of cost"], groupRows, "No calls in this period.")}
+      ${statsHeading("Every agent", "Grey rows have not run in this period. Tokens are the average in / out per call.")}
+      ${statsTable(["Agent", "What it does", "Model", "Calls", "Avg cost per call", "Avg tokens in / out", "Total", "Share"], agentRows, "No agents.")}
+      ${statsHeading("Most expensive scripts, by stage", "The 12 highest")}
+      ${statsTable(["Script", ...groupNames, "Total"], scriptRows, "No script has used the model yet.")}
+      ${d.agent_models_setting ? `<p style="font-size:0.76rem;color:#64748b;">Per-agent models set in backend/.env: <code>${escapeHtml(d.agent_models_setting)}</code></p>` : ""}`;
+  } catch (e) {
+    if (err) { err.textContent = `Could not load the statistics. ${e.message || e}`; err.classList.remove("hidden"); }
+  }
+}
+window.loadUsageStats = loadUsageStats;
 
 // Refresh the header badge every 60 seconds
 setInterval(loadApiUsageData, 60000);

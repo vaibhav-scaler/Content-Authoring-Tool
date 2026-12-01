@@ -313,6 +313,150 @@ def get_llm_usage(actor_id: Optional[int] = None, days: int = 0, db: Session = D
     }
 
 
+_KEY_INFO_CACHE: Dict[str, Any] = {"at": 0.0, "data": None}
+
+
+def _openrouter_key_info() -> Dict[str, Any]:
+    """What the OpenRouter key allows: its spending limit and the models it can use. Asked at most once every 10 minutes and never
+    allowed to break the page: if OpenRouter cannot be reached, the reason is returned instead."""
+    import time as _time
+    import requests as _requests
+    from agents.llm import get_openrouter_api_key
+    if _KEY_INFO_CACHE["data"] is not None and _time.time() - _KEY_INFO_CACHE["at"] < 600:
+        return _KEY_INFO_CACHE["data"]
+    key = get_openrouter_api_key()
+    if not key:
+        return {"available": False, "reason": "OPENROUTER_API_KEY is not set in backend/.env.", "models": []}
+    headers = {"Authorization": f"Bearer {key}"}
+    try:
+        info = _requests.get("https://openrouter.ai/api/v1/key", headers=headers, timeout=10).json().get("data") or {}
+        listed = _requests.get("https://openrouter.ai/api/v1/models/user", headers=headers, timeout=15).json().get("data") or []
+    except Exception as e:           # a timeout, no network, or an answer that is not JSON
+        return {"available": False, "reason": f"OpenRouter could not be reached ({type(e).__name__}).", "models": []}
+    models = []
+    for m in listed:
+        price, top = m.get("pricing") or {}, m.get("top_provider") or {}
+        try:
+            models.append({"id": m.get("id"), "name": m.get("name") or m.get("id"), "context": m.get("context_length"),
+                           "max_output": top.get("max_completion_tokens"),
+                           "input_per_million": round(float(price.get("prompt", 0)) * 1e6, 2),
+                           "output_per_million": round(float(price.get("completion", 0)) * 1e6, 2)})
+        except (TypeError, ValueError):
+            models.append({"id": m.get("id"), "name": m.get("name") or m.get("id"), "context": m.get("context_length"),
+                           "max_output": top.get("max_completion_tokens"), "input_per_million": None, "output_per_million": None})
+    data = {"available": True, "limit_usd": info.get("limit"), "remaining_usd": info.get("limit_remaining"),
+            "spent_usd": info.get("usage"), "expires_at": info.get("expires_at"), "models": models}
+    _KEY_INFO_CACHE.update({"at": _time.time(), "data": data})
+    return data
+
+
+def _env_model_override(agent: str) -> bool:
+    try:
+        overrides = json.loads(os.getenv("OPENROUTER_AGENT_MODELS") or "{}")
+    except ValueError:
+        return False
+    return isinstance(overrides, dict) and any(k == agent or (k.endswith("*") and agent.startswith(k[:-1])) for k in overrides)
+
+
+@app.get("/api/llm/stats")
+def get_llm_stats(days: int = 0, db: Session = Depends(get_db)):
+    """The statistics page: which models the key can use, which model each agent uses, and what each agent and each stage costs.
+    Agents that have not run yet are listed too (with zero calls), so the page shows every agent the tool has."""
+    import datetime as _dt
+    from sqlalchemy import case, func
+    from models import APIUsageLog
+    from agents.llm import openrouter_model, budget_status, reasoning_effort_setting
+    from agents.registry import AGENTS, GROUP_ORDER, GROUP_DESCRIPTION, entry_for
+
+    days = max(0, min(int(days or 0), 3650))
+    since = _dt.datetime.utcnow() - _dt.timedelta(days=days) if days else None
+    failed = APIUsageLog.status != "success"
+    q = db.query(APIUsageLog.agent, APIUsageLog.script_id, func.count(APIUsageLog.id), func.coalesce(func.sum(case((failed, 0), else_=1)), 0),
+                 func.coalesce(func.sum(APIUsageLog.prompt_tokens), 0), func.coalesce(func.sum(APIUsageLog.completion_tokens), 0),
+                 func.coalesce(func.sum(APIUsageLog.estimated_cost_usd), 0.0), func.max(APIUsageLog.created_at))
+    if since:
+        q = q.filter(APIUsageLog.created_at >= since)
+    rows = q.group_by(APIUsageLog.agent, APIUsageLog.script_id).all()
+
+    seen: Dict[str, Dict[str, Any]] = {}
+    per_script: Dict[Any, Dict[str, float]] = {}
+    for agent, script_id, calls, ok, p_tok, c_tok, cost, last in rows:
+        agent = agent or "general"
+        a = seen.setdefault(agent, {"calls": 0, "ok": 0, "prompt": 0, "completion": 0, "cost": 0.0, "last": None})
+        a["calls"] += calls
+        a["ok"] += int(ok)
+        a["prompt"] += int(p_tok)
+        a["completion"] += int(c_tok)
+        a["cost"] += float(cost)
+        stamps = [x for x in (a["last"], last) if x]
+        a["last"] = max(stamps) if stamps else None
+        if script_id is not None:
+            entry = entry_for(agent)
+            group = entry["group"] if entry else "Other"
+            per_script.setdefault(script_id, {})
+            per_script[script_id][group] = per_script[script_id].get(group, 0.0) + float(cost)
+    total_cost = sum(a["cost"] for a in seen.values())
+
+    def out_row(name: str, entry: Optional[Dict[str, str]]) -> Dict[str, Any]:
+        a = seen.get(name) or {"calls": 0, "ok": 0, "prompt": 0, "completion": 0, "cost": 0.0, "last": None}
+        ok = a["ok"]
+        return {"agent": name, "group": entry["group"] if entry else "Other", "role": entry["role"] if entry else "Not in the agent list (agents/registry.py)",
+                "where": entry["where"] if entry else "", "max_tokens": entry["max_tokens"] if entry else "",
+                "why": entry.get("why", "") if entry else "", "model_source": "set in backend/.env" if _env_model_override(name) else ("set in agents/registry.py" if entry and entry.get("model") else "default"),
+                "model": openrouter_model(name), "calls": a["calls"], "errors": a["calls"] - ok,
+                "avg_prompt_tokens": round(a["prompt"] / ok) if ok else 0, "avg_completion_tokens": round(a["completion"] / ok) if ok else 0,
+                "avg_cost_per_call": round(a["cost"] / ok, 5) if ok else 0.0, "total_cost": round(a["cost"], 4),
+                "share_percent": round(100 * a["cost"] / total_cost, 1) if total_cost else 0.0,
+                "last_used": a["last"].isoformat() if a["last"] else None}
+
+    agents_out: List[Dict[str, Any]] = []
+    for e in AGENTS:
+        if e.get("prefix"):                                  # the reviewer lenses: one row per lens that has run
+            lenses = sorted(n for n in seen if n.startswith("reviewer_") and n != "reviewer_verify")
+            agents_out += [out_row(n, e) for n in lenses] or [out_row("reviewer_<lens>", e)]
+        else:
+            agents_out.append(out_row(e["agent"], e))
+    listed = {r["agent"] for r in agents_out}
+    agents_out += [out_row(n, entry_for(n)) for n in sorted(seen) if n not in listed]
+    order = {g: i for i, g in enumerate(GROUP_ORDER + ["Other"])}
+    agents_out.sort(key=lambda r: (order.get(r["group"], 99), -r["total_cost"]))
+
+    groups = []
+    for g in GROUP_ORDER + ["Other"]:
+        members = [r for r in agents_out if r["group"] == g]
+        if members:
+            gc = sum(r["total_cost"] for r in members)
+            groups.append({"group": g, "description": GROUP_DESCRIPTION.get(g, ""), "agents": len(members), "calls": sum(r["calls"] for r in members),
+                           "cost": round(gc, 4), "share_percent": round(100 * gc / total_cost, 1) if total_cost else 0.0})
+
+    key = _openrouter_key_info()
+    model_use: Dict[str, List[str]] = {}
+    for r in agents_out:
+        model_use.setdefault(r["model"], []).append(r["agent"])
+    default_model = openrouter_model()
+    models_out = [{**m, "default": m["id"] == default_model, "agents": model_use.get(m["id"], [])} for m in key.get("models", [])]
+    known_ids = {m["id"] for m in models_out}
+    models_out += [{"id": mid, "name": mid, "context": None, "max_output": None, "input_per_million": None, "output_per_million": None,
+                    "default": mid == default_model, "agents": users, "not_listed": True} for mid, users in model_use.items() if mid not in known_ids]
+
+    script_ids = list(per_script)
+    titles = {}
+    if script_ids:
+        for sc in db.query(Script).filter(Script.id.in_(script_ids)).all():
+            titles[sc.id] = sc.class_entity.title if sc.class_entity is not None else f"Script #{sc.id}"
+    scripts_out = [{"script_id": sid, "title": titles.get(sid, f"Script #{sid} (deleted)"), "total": round(sum(parts.values()), 4),
+                    "by_group": {g: round(v, 4) for g, v in parts.items()}} for sid, parts in per_script.items()]
+    scripts_out.sort(key=lambda r: -r["total"])
+
+    return {
+        "days": days, "default_model": default_model, "reasoning_effort": reasoning_effort_setting(),
+        "key": {k: v for k, v in key.items() if k != "models"}, "budget": budget_status(),
+        "total_cost": round(total_cost, 4), "total_calls": sum(a["calls"] for a in seen.values()),
+        "models": models_out, "groups": groups, "agents": agents_out, "scripts": scripts_out[:12],
+        "agent_models_setting": os.getenv("OPENROUTER_AGENT_MODELS") or "",
+    }
+
+
 @app.post("/api/system/ai-test")
 def ai_test(actor_id: Optional[int] = None, image: bool = False, db: Session = Depends(get_db)):
     """Sends one tiny request to Claude and to Gemini (and makes one small picture when image=true). Use it right after

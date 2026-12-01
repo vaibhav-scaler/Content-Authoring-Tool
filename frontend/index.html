@@ -14,7 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=43.6">
+  <link rel="stylesheet" href="styles.css?v=43.7">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -400,7 +400,6 @@
                 <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams.</div>
                 <div id="codeBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
                 <input type="range" id="codeRatioSlider" min="0" max="60" step="5" value="20" class="range-slider gen-unset" required>
-                <div class="gen-scale"><span>0% of cards</span><span>60% of cards</span></div>
                 <div id="codeError" class="rev-error hidden">Set the code share: move the slider to choose how many cards include code.</div>
               </div>
             </div>
@@ -1665,6 +1664,10 @@
             <span>⚡</span> AI API Usage &amp; Cost
           </h3>
           <p id="usageSubtitle" style="margin: 4px 0 0; font-size: 0.82rem; color: #64748b;">Token use, time and estimated cost of every model call.</p>
+          <div style="display: flex; gap: 6px; margin-top: 10px;">
+            <button id="usageTabUsage" class="btn btn-primary" style="padding: 4px 12px; font-size: 0.8rem;" onclick="showUsageTab('usage')">Usage</button>
+            <button id="usageTabStats" class="btn btn-secondary" style="padding: 4px 12px; font-size: 0.8rem;" onclick="showUsageTab('stats')">Models &amp; agents</button>
+          </div>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
           <label for="usageDays" style="font-size: 0.8rem; color: #64748b;">Period</label>
@@ -1679,7 +1682,11 @@
       </div>
 
       <!-- display: block keeps the tables at full height; the body scrolls, the tables do not shrink -->
-      <div class="modal-body" style="padding: 20px 24px; overflow-y: auto; display: block;">
+      <div id="usageStatsBody" class="modal-body hidden" style="padding: 20px 24px; overflow-y: auto; display: block;">
+        <div id="statsError" class="hidden" role="alert" style="background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 0.86rem;"></div>
+        <div id="statsContent"><p style="color: #94a3b8; text-align: center;">Loading...</p></div>
+      </div>
+      <div id="usageMainBody" class="modal-body" style="padding: 20px 24px; overflow-y: auto; display: block;">
         <div id="usageError" class="hidden" role="alert" style="background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 0.86rem;"></div>
         <div id="usageWarnings" style="margin-bottom: 16px;"></div>
 
@@ -1772,7 +1779,7 @@
   </div>
 
   <script src="code_trace.js?v=2.0"></script>
-  <script src="app.js?v=71.9"></script>
+  <script src="app.js?v=73.0"></script>
 </body>
 
 </html>

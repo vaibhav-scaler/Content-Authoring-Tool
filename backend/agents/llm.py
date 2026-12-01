@@ -55,6 +55,9 @@ MODEL_PRICES: Dict[str, tuple] = {
     "claude-sonnet-4-6": (3.0, 15.0),
     "anthropic/claude-3.5-sonnet": (3.0, 15.0),
     "anthropic/claude-sonnet-4.6": (3.0, 15.0),
+    "anthropic/claude-sonnet-5.5": (2.0, 10.0),
+    "anthropic/claude-sonnet-5": (2.0, 10.0),
+    "anthropic/claude-haiku-4.5": (1.0, 5.0),
 }
 
 
@@ -198,7 +201,30 @@ def get_openrouter_api_key() -> Optional[str]:
     return key.strip() if key and key.strip() else None
 
 
-def openrouter_model() -> str:
+def reasoning_effort_setting() -> str:
+    """The reasoning effort sent to the Sonnet 5 models (low, medium, high, or off); shown on the statistics page."""
+    return (os.getenv("OPENROUTER_REASONING_EFFORT") or "low").strip().lower()
+
+
+def openrouter_model(agent: str = "") -> str:
+    """The model for one agent: OPENROUTER_AGENT_MODELS in backend/.env first (e.g. '{"mermaid": "anthropic/claude-haiku-4.5"}'; a key ending
+    in * matches a prefix, e.g. "reviewer_*"), then the model set for the agent in agents/registry.py, then OPENROUTER_MODEL."""
+    try:
+        overrides = json.loads(os.getenv("OPENROUTER_AGENT_MODELS") or "{}")
+    except ValueError:
+        log.warning("OPENROUTER_AGENT_MODELS is not valid JSON; it was ignored.")
+        overrides = {}
+    if agent and isinstance(overrides, dict):
+        if overrides.get(agent):
+            return str(overrides[agent])
+        for key, value in overrides.items():
+            if key.endswith("*") and agent.startswith(key[:-1]) and value:
+                return str(value)
+    if agent:                                   # the model set for this agent in agents/registry.py
+        from agents.registry import entry_for
+        entry = entry_for(agent)
+        if entry and entry.get("model"):
+            return entry["model"]
     return os.getenv("OPENROUTER_MODEL") or DEFAULT_OPENROUTER_MODEL
 
 
@@ -356,7 +382,7 @@ def _openrouter(messages: List[Dict[str, str]], system: Optional[str], max_token
     if not api_key:
         raise LLMUnavailable("OPENROUTER_API_KEY is not configured in backend/.env.")
 
-    model = openrouter_model()
+    model = openrouter_model(agent)
     msgs: List[Dict[str, str]] = []
     if system:
         msgs.append({"role": "system", "content": system})
@@ -387,7 +413,8 @@ def _openrouter(messages: List[Dict[str, str]], system: Optional[str], max_token
     # use the whole limit on thinking and come back with no text ("returned an empty answer"). A low effort leaves the room
     # for the answer. Set OPENROUTER_REASONING_EFFORT to low, medium or high to change it, or to "off" to send nothing.
     effort = (os.getenv("OPENROUTER_REASONING_EFFORT") or "low").strip().lower()
-    if effort in ("low", "medium", "high"):
+    # Only the Sonnet 5 models reason by force; Haiku and Sonnet 4.6 answer directly, so they are sent nothing.
+    if effort in ("low", "medium", "high") and "sonnet-5" in model:
         payload["reasoning"] = {"effort": effort}
 
     t0 = time.time()
@@ -559,7 +586,7 @@ def call_llm_chat(
         with llm_gate.slot():                    # at most LLM_MAX_CONCURRENT calls at once; a burst of authors waits its turn instead of hitting the provider's rate limit together
             held = 0.0
             if effective_provider in ("anthropic", "openrouter"):    # the paid calls this log tracks
-                model_name = claude_model() if effective_provider == "anthropic" else openrouter_model()
+                model_name = claude_model() if effective_provider == "anthropic" else openrouter_model(agent)
                 held = reserve_budget(worst_case_cost(model_name, messages, system, max_tokens))
             try:
                 return _call_with_retries(effective_provider, messages, system, max_tokens, temperature, json_mode, agent, script_id)
