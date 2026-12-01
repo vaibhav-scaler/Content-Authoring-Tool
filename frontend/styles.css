@@ -3902,9 +3902,12 @@ body.dark-theme {
 @media (max-width: 1000px) { .sa-row, .sa-no-cost .sa-row { min-width: 0; grid-template-columns: 1fr; } }
 
 /* each admin tab takes the width its content needs; the scripts table takes all of it */
-#adminTabUsers { max-width: 1240px; margin: 0 auto; }
-#adminTabCurriculum { max-width: 1560px; margin: 0 auto; }
-#adminTabActivities { max-width: 1400px; margin: 0 auto; }
+/* width: 100% matters: with margin: 0 auto a block in this flex column stops stretching and is as wide as its widest content (the one-row program tabs), which pushed the page wider than the window and cut off the buttons on the right */
+#adminTabUsers { width: 100%; max-width: 1240px; margin: 0 auto; }
+#adminTabCurriculum { width: 100%; max-width: 1560px; margin: 0 auto; }
+#adminTabActivities { width: 100%; max-width: 1400px; margin: 0 auto; }
+#adminTabUsers, #adminTabCurriculum, #adminTabActivities, #adminTabScripts { min-width: 0; }
+.program-subtabs-nav { min-width: 0; max-width: 100%; }
 #adminTabScripts { max-width: none; }
 .sa-filters .sa-search { width: 230px; }
 .sa-filters .sa-search { width: 190px; }
@@ -4062,7 +4065,7 @@ body.dark-theme {
 .ut-flash { animation: utflash 2.4s ease; }
 
 /* user activity keeps a contained width, centred */
-#adminTabActivities { max-width: 1400px; margin: 0 auto; }
+#adminTabActivities { width: 100%; max-width: 1400px; margin: 0 auto; }
 
 /* ---- curriculum tab: neutral, with one dark action colour ---- */
 #adminCurriculumProgramSubTabs, #adminCurriculumTrackSubTabs { gap: 4px !important; }
