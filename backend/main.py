@@ -163,6 +163,10 @@ async def unexpected_error_handler(request, exc):
     return JSONResponse(status_code=500, content={"detail": f"Something went wrong on the server, and it was logged (reference {ref}). Try again. If it keeps happening, send this reference.",
                                                   "reference": ref})
 
+# Compress what the server sends (the curriculum tree is 1.8 MB of JSON and app.js is 535 KB; compressed they are about a tenth of that over the network).
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+
 # CORS configuration. CORS_ORIGINS (comma separated) limits which websites may call the API; the page is served from the same address, so it is not needed for it
 app.add_middleware(
     CORSMiddleware,
@@ -1308,20 +1312,29 @@ def get_full_curriculum_tree(user_id: Optional[int] = None, program_id: Optional
     if program_id:
         query = query.filter(Program.id == program_id)
     programs = query.order_by(Program.id).all()
-    
+
+    # Few queries on purpose: a deployed copy talks to its database over the network, so every query costs a round trip.
+    # All tracks in one query, then the modules of each track, then the classes of every module together in one more.
+    from sqlalchemy.orm import selectinload
+    tracks_by_program: Dict[int, List[Track]] = {}
+    if programs:
+        for trk in db.query(Track).filter(Track.program_id.in_([p.id for p in programs])).order_by(Track.id).all():
+            tracks_by_program.setdefault(trk.program_id, []).append(trk)
+    modules_by_track = {trk.id: get_track_modules(db, trk) for trks in tracks_by_program.values() for trk in trks}
+    module_ids = {m.id for mods in modules_by_track.values() for m in mods}
+    if module_ids:
+        db.query(Module).options(selectinload(Module.classes)).filter(Module.id.in_(module_ids)).all()     # fills Module.classes for the modules already loaded
+
     tree = []
     for prog in programs:
-        tracks = db.query(Track).filter(Track.program_id == prog.id).order_by(Track.id).all()
+        tracks = tracks_by_program.get(prog.id, [])
         track_list = []
         for trk in tracks:
-            modules = get_track_modules(db, trk)
+            modules = modules_by_track.get(trk.id, [])
             mod_list = []
             for mod in modules:
-                classes = (
-                    db.query(Class)
-                    .filter(Class.module_id == mod.id, or_(Class.class_type.is_(None), Class.class_type != "Archived"))
-                    .order_by(Class.sequence_number).all()
-                )
+                classes = sorted((c for c in (mod.classes or []) if c.class_type != "Archived"), key=lambda c: (c.sequence_number or 0, c.id))
+                gaps = _plan_gaps(mod)             # the same list both gap fields below carry
                 cls_list = []
                 for c in classes:
                     try:
@@ -1357,8 +1370,8 @@ def get_full_curriculum_tree(user_id: Optional[int] = None, program_id: Optional
                     "duration_months": mod.duration_months,
                     "approved_sources": mod.approved_sources or "",
                     "kickoff_date": mod.kickoff_at.date().isoformat() if mod.kickoff_at else None,
-                    "completeness_issues": evaluate_module_completeness(mod, ignore_lock=True)["gaps"],
-                    "plan_gaps": evaluate_module_completeness(mod)["gaps"] if module_is_locked(mod) else [],
+                    "completeness_issues": gaps,
+                    "plan_gaps": gaps if module_is_locked(mod) else [],
                     "class_count": len(cls_list),
                     "class_type_counts": {t: sum(1 for x in cls_list if (x["class_type"] or "Live") == t)
                                           for t in sorted({(x["class_type"] or "Live") for x in cls_list})},
