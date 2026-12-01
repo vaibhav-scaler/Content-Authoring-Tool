@@ -258,7 +258,7 @@ def generate_outline(
         outline = call_llm_json(
             system=system_prompt,
             messages=[{"role": "user", "content": task_prompt}],
-            max_tokens=4000,
+            max_tokens=10000,       # an outline is about 4000 tokens and Sonnet 5.5's hidden reasoning is counted in the limit; at 4000 the reply was often cut off mid-JSON. Only what is used is paid for.
             temperature=0.3,
             agent="outliner",
             script_id=script_id

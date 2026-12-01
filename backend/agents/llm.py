@@ -685,7 +685,7 @@ def call_llm_json(
         except ValueError as e:
             last = e
             if str(_last_reply.get("finish") or "").lower() in ("max_tokens", "length"):
-                max_tokens = min(int(max_tokens * 1.7), 8000)       # the reply was cut off, not malformed: ask again with more room
+                max_tokens = min(int(max_tokens * 1.7), 16000)       # the reply was cut off, not malformed: ask again with more room
             log.warning("reply was not valid JSON (%s): model=%s finish=%s starts=%r", e,
                         _last_reply.get("model"), _last_reply.get("finish"), (_last_reply.get("text") or "")[:300])
     raise LLMUnavailable(f"The AI model's reply was not valid JSON ({last}). Try again.")

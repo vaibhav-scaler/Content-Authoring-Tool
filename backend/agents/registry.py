@@ -17,7 +17,7 @@ AGENTS: List[Dict[str, str]] = [
      "where": "Module > Upload syllabus (POST /api/modules/{id}/syllabus)", "max_tokens": "4000", "model": SONNET,
      "why": "Structured output; one mistake spreads to every class. Needs the strongest model."},
     {"agent": "outliner", "group": "Plan", "role": "Plans the class outline: the cards, their order, time and agenda items",
-     "where": "Create script > Initialize (and Regenerate outline)", "max_tokens": "4000", "model": SONNET, "why": 'The plan every card follows; a mistake repeats in each card.'},
+     "where": "Create script > Initialize (and Regenerate outline)", "max_tokens": "10000", "model": SONNET, "why": 'The plan every card follows; a mistake repeats in each card.'},
     {"agent": "outline_assist", "group": "Plan", "role": "Helps the author edit the outline",
      "where": "Outline editor > AI help", "max_tokens": "2000", "model": SONNET, "why": "Edits the outline, so it must match the outliner's quality."},
     {"agent": "writer_card", "group": "Write", "role": "Writes the spoken script of one card",
