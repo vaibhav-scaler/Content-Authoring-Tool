@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from agents.shared_context import (CALLOUTS, LIMITS, TEACHING_CARD_TYPES, cards_for_duration, has_opening_welcome, is_break_card, is_break_text, word_budget)
+from agents.shared_context import (CALLOUTS, LIMITS, TEACHING_CARD_TYPES, cards_for_duration, has_opening_welcome, is_break_card, is_break_text, min_words, word_budget)
 
 EM_DASH = "—"
 _STOP = {"the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "with", "how", "what", "why", "is", "are", "it",
@@ -249,6 +249,7 @@ def check_script(
     running_example: Optional[str] = None,
     language_agnostic: bool = False,
     planned_cards: Optional[int] = None,
+    profile: str = "",
 ) -> List[Dict[str, Any]]:
     """Every [auto] rule that can be judged from the stored cards. `planned_cards` is how many cards the outline plans: while fewer are written, the checks of the
     whole script (card count, minutes, quizzes, predicts, visuals, traces, code share) cannot be judged yet, so they are replaced by one note. `cards` are dicts with card_index, title,
@@ -334,17 +335,19 @@ def check_script(
         # ---- S8 the spoken words fit the card's time (a note card is a cue, not a speech)
         if kind != "instructor_note" and dur > 0:
             words_in_card = spoken_words(body)
-            target, most = word_budget(dur)
+            target, most = word_budget(dur, profile)
             if words_in_card > most:
                 out.append(_finding(cid, "S8", "major", f"The card has {words_in_card} spoken words; a {dur:g} minute card holds about {target} (at most {most}).",
                                     f"Cut it to about {target} words by removing repeats, recaps and extra examples. Keep every agenda item and outcome the card serves, "
                                     f"and keep the quiz, code and callouts that teach them."))
-            elif words_in_card < target * LIMITS["length_tolerance"][0] and kind in TEACHING_CARD_TYPES:
-                least = int(round(target * LIMITS["length_tolerance"][0] / 5.0) * 5)
+            elif words_in_card < min_words(dur, profile) and kind in TEACHING_CARD_TYPES:
+                least = min_words(dur, profile)
                 out.append(_finding(cid, "S8", "major" if words_in_card < target * 0.6 else "minor",
                                     f"The card has only {words_in_card} spoken words for {dur:g} minutes (about {target} fit, at least {least}), so part of its time would be empty.",
-                                    f"Add about {max(5, target - words_in_card)} words of teaching: a worked example using the class's own data, a check question for the learners, or the reason "
-                                    f"behind a step. Check every agenda item and outcome the card serves is explained. Do not repeat points or pad."))
+                                    (f"Add about {max(5, target - words_in_card)} words only if an agenda item or outcome the card serves is not yet explained: a short dry run or one question to the class. "
+                                     f"Do not pad." if profile == "dsa" else
+                                     f"Add about {max(5, target - words_in_card)} words of teaching: a worked example using the class's own data, a check question for the learners, or the reason "
+                                     f"behind a step. Check every agenda item and outcome the card serves is explained. Do not repeat points or pad.")))
 
         # ---- V1 the text is what the instructor says aloud: no directions to the instructor, no third person about learners
         # (a note card is a note by design: the instructor-introduction note and any other note are exempt)

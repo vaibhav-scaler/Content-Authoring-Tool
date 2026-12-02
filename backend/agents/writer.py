@@ -36,7 +36,7 @@ Cards already written, newest last (continuity only; do not repeat them): {writt
 Terms already defined in this script: {term_register}
 {continuity}
 {reference_excerpts}
-
+{profile_note}
 TASK
 Write exactly one card: the card above, in the card_format, obeying every rule in the good script rules that applies to
 its card_type.
@@ -296,22 +296,40 @@ def build_card_prompts(
 ) -> tuple:
     """The (system, task) prompts for writing one card."""
     from agents.shared_context import BLOCK_B_GOOD_SCRIPT_RULES, min_words, word_budget
+    profile = str(card_spec.get("profile") or "")
     system_prompt = WRITER_SYSTEM.format(block_a=block_a_context, block_b=BLOCK_B_GOOD_SCRIPT_RULES)
     task_prompt = WRITER_CARD_TASK.format(
         outline_overview=json.dumps(outline_overview, separators=(",", ":")),
         section_goal=section_goal or "",
-        running_example=running_example or "none set; choose one everyday system and keep it",
+        running_example=("none for this DSA class: use the problem's own numbers and code" if profile == "dsa"
+                         else running_example or "none set; choose one everyday system and keep it"),
         card_spec=json.dumps(card_spec, separators=(",", ":")),
         written_so_far=json.dumps(written_so_far, separators=(",", ":")) if written_so_far else "none (this is the first card)",
         term_register=json.dumps(term_register, separators=(",", ":")) if term_register else "[]",
         continuity=continuity_text(flow),
         duration_sec=int(card_spec.get("duration_sec") or 300),
-        target_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0)[0], max_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0)[1],
-        min_words=min_words((card_spec.get("duration_sec") or 300) / 60.0),
+        target_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)[0], max_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)[1],
+        min_words=min_words((card_spec.get("duration_sec") or 300) / 60.0, profile),
+        profile_note=dsa_style_note(word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)) if profile == "dsa" else "",
         reference_excerpts=(f"REFERENCE EXCERPTS (from the approved documentation, fetched just now; your facts must agree with them):\n{reference_excerpts}"
                             if reference_excerpts else ""),
     )
     return system_prompt, task_prompt
+
+
+def dsa_style_note(budget: tuple) -> str:
+    """The block added to the writer's task for a DSA class (arrays, complexity, recursion...). It follows the reference DSA scripts: short cards, a worked dry run,
+    a question to the class, and an example only where the idea needs one. It replaces the usual length and example rules, which would pad the card."""
+    target, most = budget
+    return f"""
+DSA CLASS STYLE. This replaces the LENGTH rule and every rule that asks for an example, a running example or extra teaching to fill the time.
+- Short card: write about {target} spoken words and never more than {most}. The minutes of a DSA card are spent tracing, drawing and asking the class, not talking. Do not pad to fill them.
+- Teach it directly: the problem or the definition, then a dry run on small numbers (a trace table or a short code block), then the rule in one sentence. Short sentences, no long build-up.
+- Give an example only when the idea cannot be understood without it. Never add one to fill space. One real-world hook is allowed on the first teaching card only; after that use the problem's own numbers and code, not the running story.
+- Ask the class instead of explaining everything: pose the question ("What do you get for N = 12?"), pause, then answer in one line.
+- Pseudocode first. Keep code short and show the output only when the card needs it.
+- A quiz lead-in is one or two sentences and never gives the answer.
+"""
 
 
 def card_max_tokens(card_spec: Dict[str, Any]) -> int:
@@ -319,7 +337,7 @@ def card_max_tokens(card_spec: Dict[str, Any]) -> int:
     card (about 45 seconds of writing) then had to be written again with a bigger limit. Sized from the card's own minutes and what it carries."""
     from agents.shared_context import word_budget
     minutes = float(card_spec.get("duration_sec") or 300) / 60.0
-    spoken = word_budget(minutes)[1] * 1.5                     # tokens for the most words the card may hold
+    spoken = word_budget(minutes, str(card_spec.get("profile") or ""))[1] * 1.5                     # tokens for the most words the card may hold
     code = 900 if card_spec.get("has_code") else 0
     quiz = 700 if str(card_spec.get("card_type") or "").lower() == "quiz" else 0
     return int(min(6000, max(1500, spoken + code + quiz + 700)))      # 700: the JSON around it, the sources and the notes

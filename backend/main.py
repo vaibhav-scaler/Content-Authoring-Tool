@@ -2731,6 +2731,14 @@ def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     return with_class_segments(cards, timing) if whole_class else timing
 
 
+def _script_profile(script) -> str:
+    """"dsa" when the class is about data structures and algorithms (its title, or its module), whose cards are short; "" otherwise. See shared_context.DSA_LIMITS."""
+    from agents.shared_context import profile_of
+    cls = getattr(script, "class_entity", None)
+    mod = getattr(cls, "module", None) if cls is not None else None
+    return profile_of(getattr(script, "custom_class_title", None), getattr(cls, "title", None), getattr(mod, "name", None))
+
+
 def _effective_title(script) -> str:
     cls = script.class_entity
     return script.custom_class_title or (cls.title if cls else "Lecture Script")
@@ -3596,6 +3604,8 @@ def generate_section(
             style = _style_rules_for(script)
             if style:
                 spec["style_rules"] = style
+            if _script_profile(script):
+                spec["profile"] = _script_profile(script)                     # a DSA class: short cards, an example only where the idea needs one
             if str(spec.get("card_type") or "").lower() == "welcome":
                 spec["instructor_intro"] = bool(_program_opening(script))
             if spec.get("card_type") == "agenda":
@@ -3744,7 +3754,7 @@ def generate_section(
                     card_index=idx,
                     title=c.get("title", f"Card {idx}"),
                     duration_mins=dur,
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur)[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur, _script_profile(script))[0],
                     pedagogical_phase=c.get("card_type", "Concept").title(),
                     stage_directions=stage_note,
                     content_script=body,
@@ -3791,7 +3801,7 @@ def generate_section(
                     card_index=c.get("card_index"),
                     title=c.get("title"),
                     duration_mins=c.get("duration_mins"),
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0)[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0, _script_profile(script))[0],
                     pedagogical_phase=c.get("pedagogical_phase", "Concept"),
                     content_script=c.get("content_script"),
                     code_snippet=c.get("code_snippet"),
@@ -4565,7 +4575,7 @@ def _run_review(script_id: int, _actor, db: Session, mode: str = "find", only_ca
         rule_review = as_review(check_script(cards_dicts, int(script.duration_minutes), agendas, outcomes, script.code_ratio,
                                              required_content=required_content, program_opening=opening, class_title=title,
                                              upcoming=continuity["upcoming"], known_terms=continuity["known_terms"], agenda_timing=agenda_timing_now,
-                                             language_agnostic=_untimed_agenda(script), planned_cards=_planned_card_count(script), previous_class=continuity["previous"] if (continuity["previous"] or {}).get("has_record") else None,
+                                             language_agnostic=_untimed_agenda(script), planned_cards=_planned_card_count(script), profile=_script_profile(script), previous_class=continuity["previous"] if (continuity["previous"] or {}).get("has_record") else None,
                                              running_example=(json.loads(script.outline_json).get("running_example") if script.outline_json and isinstance(json.loads(script.outline_json), dict) else None)) + fit_findings)
         from agents.progress import add_partial
         add_partial(script_id, rule_review)
@@ -5003,6 +5013,7 @@ def _build_script_detail(script_id: int, db: Session):
     from agents.shared_context import word_budget as _word_budget
     from agents.card_history import counts as _history_counts
     history_counts = _history_counts(db, [c.id for c in script.cards])
+    _profile = _script_profile(script)
     clock_by_card = {t["card_index"]: t for t in build_timeline([{"card_index": c.card_index, "duration_mins": c.duration_mins} for c in script.cards])}
     cards_out = []
     for c in sorted(script.cards, key=lambda card: card.card_index):
@@ -5053,7 +5064,7 @@ def _build_script_detail(script_id: int, db: Session):
             undo_count=history_counts.get(c.id, {}).get("undo", 0), redo_count=history_counts.get(c.id, {}).get("redo", 0),
             starts_at_sec=clock_by_card[c.card_index]["start_sec"], ends_at_sec=clock_by_card[c.card_index]["end_sec"],
             spoken_words=(_spoken_words(c.content_script) if (c.pedagogical_phase or "").lower() not in ("instructor_note", "instructor note") else None),
-            word_budget=_word_budget(c.duration_mins)[0], words_max=_word_budget(c.duration_mins)[1]
+            word_budget=_word_budget(c.duration_mins, _profile)[0], words_max=_word_budget(c.duration_mins, _profile)[1]
         ))
 
     return ScriptDetailResponse(
@@ -5540,6 +5551,7 @@ def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
     cards) so the class still adds up to its length, and the outline's planned times follow. Returns what happened: the minutes the card got, whether the request had to be limited,
     and the words that now fit its time."""
     from agents.shared_context import LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
+    profile = _script_profile(script)
     rows = db.query(ScriptCard).filter(ScriptCard.script_id == script.id).order_by(ScriptCard.card_index).all()
     try:                                                              # with a plan, the plan is rebalanced (it has every card, written or not) and the written cards follow it
         outline = json.loads(script.outline_json) if script.outline_json else None
@@ -5562,8 +5574,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
         words = len(_spoken(card.content_script or "").split())
         k_ = str(card.pedagogical_phase or "").lower().replace(" ", "_")
         lo_, hi_ = (LIMITS["teaching_card_minutes"] if k_ in set(TEACHING_CARD_TYPES) else LIMITS["quiz_card_minutes"] if k_ == "quiz" else LIMITS["note_card_minutes"])
-        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got) <= words <= word_budget(got)[1],
-                "words_wanted": word_budget(got)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
+        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
+                "words_wanted": word_budget(got, profile)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
 
     def kind(r):
         k = str(r.pedagogical_phase or "").lower().replace(" ", "_")
@@ -5602,8 +5614,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
     _refresh_agenda_card(db, script)
     from agents.rule_checker import spoken_text
     words = len(spoken_text(card.content_script or "").split())
-    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got) <= words <= word_budget(got)[1],
-            "words_wanted": word_budget(got)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
+    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
+            "words_wanted": word_budget(got, profile)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
 
 
 @app.post("/api/scripts/{script_id}/chat-assist")

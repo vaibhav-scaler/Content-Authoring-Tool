@@ -59,14 +59,38 @@ CALLOUTS = ("Key", "Mistake", "Remember", "Real-world", "Predict")
 Rule = namedtuple("Rule", "id group check text")
 
 
-def word_budget(duration_mins: float) -> Tuple[int, int]:
+# A DSA class (arrays, complexity, recursion and the like) is taught with a worked dry run, a drawing and questions to the class, so its
+# cards hold far fewer spoken words than the same minutes of a concept class: the reference DSA scripts run 25 to 150 spoken words per card.
+DSA_LIMITS = {"words_per_minute": 18, "length_tolerance": (0.3, 1.2), "most_words": 130, "target_words": 110, "least_words": 40}
+
+_DSA_TEXT = re.compile(r"\b(dsa|data structures?|algorithms?|big[- ]?o|time complexity|space complexity|linked lists?|binary search|recursion|backtracking|"
+                       r"dynamic programming|two[- ]pointers?|sliding window)\b", re.I)
+
+
+def is_dsa(*texts: Optional[str]) -> bool:
+    """True when the class title, its module or its track names data structures and algorithms ("DSA: Hashing", "Intermediate DSA", "Time Complexity")."""
+    return any(_DSA_TEXT.search(t or "") for t in texts)
+
+
+def profile_of(*texts: Optional[str]) -> str:
+    """The length profile of a class: "dsa" or "" (the usual one)."""
+    return "dsa" if is_dsa(*texts) else ""
+
+
+def word_budget(duration_mins: float, profile: str = "") -> Tuple[int, int]:
     """(target, most) spoken words for a card that runs this long. The card's time slot is the limit, not the topic's appetite."""
+    if profile == "dsa":
+        target = DSA_LIMITS["words_per_minute"] * float(duration_mins or 0)
+        return (int(round(min(target, DSA_LIMITS["target_words"]) / 5.0) * 5),
+                int(round(min(target * DSA_LIMITS["length_tolerance"][1], DSA_LIMITS["most_words"]) / 5.0) * 5))
     target = LIMITS["words_per_minute"] * float(duration_mins or 0)
     return int(round(target / 5.0) * 5), int(round(target * LIMITS["length_tolerance"][1] / 5.0) * 5)
 
 
-def min_words(duration_mins: float) -> int:
+def min_words(duration_mins: float, profile: str = "") -> int:
     """The fewest spoken words a teaching card of this length should hold."""
+    if profile == "dsa":
+        return int(round(min(DSA_LIMITS["words_per_minute"] * float(duration_mins or 0) * DSA_LIMITS["length_tolerance"][0], DSA_LIMITS["least_words"]) / 5.0) * 5)
     return int(round(LIMITS["words_per_minute"] * float(duration_mins or 0) * LIMITS["length_tolerance"][0] / 5.0) * 5)
 
 
