@@ -2473,61 +2473,27 @@ function renderOutlineGate(outlineData) {
   const KIND_LABEL = { diagram: "Diagram", animation: "Animation", image: "Image" };
   const VISUAL_MAKER = { diagram: "made by Claude", image: "made by Gemini", animation: "made by Claude" };
 
-  // One compact summary instead of several boxes: the numbers as small tags, the long sentences folded under "More details". A warning stays in view.
+  // The top of the outline shows only what the author must act on: the AI-draft notice (in the page), whether the agenda overlaps other classes of the module,
+  // and a warning when the class is off its length or the class before it has no approved script.
   document.getElementById("outlinePlanSummary")?.remove();
   document.getElementById("outlineContinuity")?.remove();
   document.getElementById("outlineSummary")?.remove();
   {
-    const plan = outlineData.plan_summary, cont = outlineData.continuity, tc = outlineData.time_check;
-    const chip = (text, tone) => `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.8rem;font-weight:600;white-space:nowrap;` +
-      (tone === "ok" ? "background:#dcfce7;color:#166534;" : tone === "warn" ? "background:#fef3c7;color:#78350f;" : "background:var(--bg-secondary, #f1f5f9);color:var(--text-primary, #334155);") + `">${escapeHtml(text)}</span>`;
-    const chips = [];
-    if (tc) chips.push(chip(tc.status === "ok" ? `${tc.target} min \u2713` : `${tc.minutes} of ${tc.target} min`, tc.status === "ok" ? "ok" : "warn"));
-    chips.push(chip(`${(outlineData.cards || []).length} cards`));
-    const overlapFlags = Array.isArray(outlineData.overlap_flags) ? outlineData.overlap_flags : [];
-    const details = [];
-    if (plan) {
-      const mins = plan.level_minutes || {};
-      if (plan.beginner_pct !== null && plan.beginner_pct !== undefined) {
-        chips.push(chip(plan.beginner_pct >= 100 ? "All beginner" : plan.beginner_pct <= 0 ? "All advanced" : `${plan.beginner_pct}% beginner \u00b7 ${plan.advanced_pct}% advanced`));
-        details.push(plan.beginner_pct >= 100 ? "All beginner level." : plan.beginner_pct <= 0 ? "All advanced level." :
-          `Starts at beginner level (${mins.beginner || 0} min), steps up${mins.bridge ? ` at one bridge card (${mins.bridge} min)` : ""}, then goes advanced (${mins.advanced || 0} min).`);
-      }
-      if (plan.code_ratio !== null && plan.code_ratio !== undefined) {
-        chips.push(chip(`${plan.coded_cards} of ${plan.cards} cards with code`));
-        details.push(`${plan.coded_cards} of ${plan.cards} cards carry code (about ${Math.round(100 * plan.coded_cards / Math.max(1, plan.cards))}%, you asked for ${plan.code_ratio}%).`);
-      }
+    const cont = outlineData.continuity;
+    let warnLine = "";
+    const prev = cont && cont.previous;
+    if (prev && !(prev.approved && prev.has_record)) {
+      warnLine = (!prev.approved && prev.draft)
+        ? `Continues from Class ${prev.number} "${prev.title}". Its script is not approved yet, so this class follows its newest draft. If that draft changes, check the opening of this script again.`
+        : `Class ${prev.number} "${prev.title}" has no approved script yet, so there is no record of what it taught. Ask the Module Owner to approve it first, or this class can only assume its agenda was covered.`;
     }
-    let warnLine = "", later = null;
-    if (cont) {
-      const prev = cont.previous, upcoming = cont.upcoming || [];
-      if (!prev) { chips.push(chip("First class of the module")); }
-      else {
-        const ok = prev.approved && prev.has_record;
-        chips.push(chip(`Continues from Class ${prev.number}`, ok ? "" : "warn"));
-        const line = (!prev.approved && prev.draft)
-          ? `Continues from Class ${prev.number} "${prev.title}". Its script is not approved yet, so this class follows its newest draft. If that draft changes, check the opening of this script again.`
-          : ok ? `Continues from Class ${prev.number} "${prev.title}" (script approved${prev.approved_by ? " by " + prev.approved_by : ""}${prev.approved_at ? " on " + prev.approved_at : ""}). Learners already know what it taught.`
-          : `Class ${prev.number} "${prev.title}" has no approved script yet, so there is no record of what it taught. Ask the Module Owner to approve it first, or this class can only assume its agenda was covered.`;
-        details.push(line);
-        if (!ok) warnLine = line;                                            // a warning is not folded away
-      }
-      if (upcoming.length) {
-        const firstPart = t => String(t).split(":")[0].trim();
-        const same = upcoming.length > 1 && upcoming.every(u => firstPart(u.title) === firstPart(upcoming[0].title) && String(u.title).includes(":"));
-        const short = u => (same ? String(u.title).slice(String(u.title).indexOf(":") + 1) : String(u.title)).replace(/^[\s:]+/, "").trim();
-        later = { label: `Later classes, not taught here${same ? " (" + firstPart(upcoming[0].title) + ")" : ""}`, items: upcoming.map(u => `${u.number}. ${short(u)}`) };
-      } else details.push("This is the last class of the module.");
+    if (warnLine) {
+      const box = document.createElement("div");
+      box.id = "outlineSummary";
+      box.style.cssText = "margin:10px 0;display:flex;flex-direction:column;gap:8px;";
+      box.innerHTML = `<div style="padding:6px 10px;border-radius:6px;background:rgba(245,158,11,0.1);border:1px solid #f59e0b;font-size:0.84rem;">${escapeHtml(warnLine)}</div>`;
+      grid.parentNode.insertBefore(box, grid);
     }
-    if (!overlapFlags.length) chips.push(chip("No overlap with other classes \u2713", "ok"));
-    const box = document.createElement("div");
-    box.id = "outlineSummary";
-    box.style.cssText = "margin:10px 0;padding:10px 14px;border:1px solid var(--border-color, #cbd5e1);border-radius:10px;";
-    box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${chips.join("")}</div>` +
-      (warnLine ? `<div style="margin-top:8px;padding:6px 10px;border-radius:6px;background:rgba(245,158,11,0.1);border:1px solid #f59e0b;font-size:0.84rem;">${escapeHtml(warnLine)}</div>` : "") +
-      ((details.length || later) ? `<details style="margin-top:8px;font-size:0.84rem;color:var(--text-muted);"><summary style="cursor:pointer;font-weight:600;">More details</summary>${details.map(d => `<div style="margin-top:4px;">${escapeHtml(d)}</div>`).join("")}` +
-        (later ? `<div style="margin-top:8px;font-weight:600;">${escapeHtml(later.label)}</div><ol style="margin:4px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 16px;">${later.items.map(i => `<li>${escapeHtml(i)}</li>`).join("")}</ol>` : "") + `</details>` : "");
-    grid.parentNode.insertBefore(box, grid);
   }
 
   // Overlap with the other classes of the module, shown before the SME approves the outline
@@ -2539,7 +2505,7 @@ function renderOutlineGate(outlineData) {
   ob.innerHTML = flags.length
     ? `<div class="ol-overlap-head">Overlap with other classes (${flags.length})</div><div class="ol-overlap-sub">Check these before you approve the outline. Edit the card, or approve it if the overlap is intended.</div><ul>${flags.map(f => `<li>${f.card_index ? `<a href="javascript:void(0)" onclick="document.getElementById('outlineCardsList')?.children[${Number(f.card_index) - 1}]?.scrollIntoView({behavior:'smooth',block:'center'})">Card ${Number(f.card_index)}${f.card_title ? ` &ldquo;${escapeHtml(f.card_title)}&rdquo;` : ""}</a>: ` : ""}${escapeHtml(f.note || "")}${f.topic ? ` <span class="ol-topic">(${escapeHtml(f.topic)})</span>` : ""}${f.kind === "upcoming" && f.card_index ? ` <button type="button" class="btn btn-secondary ol-fix" onclick="fixOverlap(${Number(f.card_index)}, ${JSON.stringify(f.topic || "").replace(/"/g, "&quot;")}, ${JSON.stringify(f.class_title || "").replace(/"/g, "&quot;")})">Fix this</button>` : ""}</li>`).join("")}</ul>`
     : `<div class="ol-overlap-head ok">No overlap found with the classes before or after this one.</div>`;
-  if (flags.length) grid.parentNode.insertBefore(ob, grid);                     // no overlap is a tag in the summary, not a box
+  if (flags.length) grid.parentNode.insertBefore(ob, grid);                     // no overlap shows nothing
 
   // Render cards with Edit and Chat buttons on each card
   outlineData.cards.forEach((c) => {
@@ -4865,7 +4831,7 @@ async function onSaveCardEdit() {
 
   try {
     showLoader("Saving Card Edits...");
-    await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${cardId}`, {
+    const saveRes = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${cardId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -4875,9 +4841,12 @@ async function onSaveCardEdit() {
         code_snippet: code
       })
     });
+    const saved = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) throw new Error(typeof saved.detail === "string" ? saved.detail : `the server answered ${saveRes.status}`);
 
     document.getElementById("cardEditModal").classList.add("hidden");
     await loadScriptStudioView();
+    reportCardChange(saved);
   } catch (err) {
     alert("Error saving edits: " + err);
   } finally {
@@ -4980,6 +4949,19 @@ async function stepCardHistory(cardId, which) {
 window.undoCardChange = (cardId) => stepCardHistory(cardId, "undo");
 window.redoCardChange = (cardId) => stepCardHistory(cardId, "redo");
 
+// After a card's words changed: say its new time and whether the class is now over or under the length that was chosen.
+function reportCardChange(r) {
+  if (!r) return;
+  const parts = [];
+  if (r.time_change) {
+    const t = r.time_change;
+    parts.push(`Card ${t.card_index} now takes ${t.to} min (it was ${t.from} min) because its text got ${t.direction === "longer" ? "longer" : "shorter"}.`);
+  }
+  if (r.time_check && r.time_check.status !== "ok") parts.push(r.time_check.message);
+  else if (r.time_change) parts.push("The class still adds up to the length you chose.");
+  if (parts.length) alert(parts.join("\n\n"));
+}
+
 // AI Chat Co-Pilot Handler (PRD FR-11 & FR-21)
 window.openChatAssistModal = function (cardIndex, cardTitle) {
   document.getElementById("chatCardIndex").value = cardIndex;
@@ -5016,6 +4998,7 @@ async function onSubmitChatAssist() {
 
     document.getElementById("chatAssistModal").classList.add("hidden");
     await loadScriptStudioView();
+    reportCardChange(data);
     // say what happened to the card's time, so a time request is never silently ignored
     if (Array.isArray(data.info) && data.info.length) alert(data.info.join("\n\n"));
     // say what the rewrite could not do, so a request that was only partly done is never missed

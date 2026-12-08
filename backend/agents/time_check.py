@@ -14,10 +14,10 @@ def check(minutes: float, target: float, what: str = "outline") -> Dict[str, Any
     if gap > 0:
         return {"status": "under", "what": what, "minutes": minutes, "target": target, "gap": gap,
                 "message": (f"The {what} adds up to {minutes:g} min, which is {gap:g} min under your {target:g}-minute class. "
-                            f"Give any card more time (use its Chat, for example \"make it {gap + 4:g} minutes\", or Edit) or add a card, so the class fills its time.")}
+                            f"Add about {gap:g} min to another card (use its Chat, for example \"make it {gap + 4:g} minutes\", or Edit its minutes) or add a card, so the class fills its time.")}
     return {"status": "over", "what": what, "minutes": minutes, "target": target, "gap": gap,
             "message": (f"The {what} adds up to {minutes:g} min, which is {abs(gap):g} min over your {target:g}-minute class. "
-                        f"Shorten a card (use its Chat, for example \"make it 4 minutes\", or Edit) or delete one, so the class ends on time.")}
+                        f"Take about {abs(gap):g} min off another card (use its Chat, for example \"make it 4 minutes\", or Edit its minutes) or delete a card, so the class ends on time.")}
 
 
 def spoken(words: int, words_per_minute: float, target: float, written: int, planned: Optional[int]) -> Optional[Dict[str, Any]]:

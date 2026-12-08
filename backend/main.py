@@ -2899,7 +2899,7 @@ def _outline_overlaps(script, outline_data) -> list:
             hit = upcoming_overlap(text, cont["upcoming"], own, sentences_needed=0) if cont["upcoming"] else None
             if hit:
                 out.append({"kind": "upcoming", "card_index": n, "card_title": card.get("title"), "class_number": hit["number"], "class_title": hit["class"], "topic": hit["item"],
-                            "note": f"Class {hit['number']} \"{hit['class']}\" teaches this later, so this class should not."})
+                            "note": f"Class {hit['number']} \"{hit['class']}\" has \"{hit['item']}\" on its agenda and teaches it later, so this class should not."})
                 continue
             for pc in past:
                 item = next((i for i in pc["items"] if covered(i, [text], threshold=0.75) and not covered(i, [" ".join(agendas or [])], threshold=0.75)), None)
@@ -5415,7 +5415,12 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
             spoken_before = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index < card.card_index,
                                                         ~ScriptCard.pedagogical_phase.ilike("instructor%")).count() > 0
             continuity_note = continuity_problem(card.content_script or "", {"title": before.title, "content_script": before.content_script}, spoken_before)
-    return {"status": "UPDATED", "card_id": card.id, "is_approved": card.is_approved, "continuity_note": continuity_note, "message": "Card changes saved successfully."}
+    extras = {}
+    if payload.content_script is not None or payload.title is not None:
+        script_ = db.query(Script).filter(Script.id == script_id).first()
+        extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None)
+        db.commit()
+    return {"status": "UPDATED", "card_id": card.id, "is_approved": card.is_approved, "continuity_note": continuity_note, "message": "Card changes saved successfully.", **extras}
 
 _CODE_WORDS = re.compile(r"\b(code|query|snippet|program|script|function|variable|loop|run|runs|output|print|error|bug|fix|select|sql|python|java|javascript|syntax|line)\b", re.I)
 
@@ -5729,6 +5734,62 @@ def _refresh_agenda_card(db: Session, script) -> bool:
     return False
 
 
+def _script_time_check(db: Session, script) -> dict:
+    """Do the class's minutes add up to the length the author chose? Counted from the plan when there is one (it has every card, written or not), else from the written cards."""
+    from agents.time_check import check
+    rows = db.query(ScriptCard).filter(ScriptCard.script_id == script.id).all()
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    minutes = sum(int(c.get("duration_sec") or 0) for c in planned) / 60.0 if planned and len(planned) >= len(rows) else sum(float(r.duration_mins or 0) for r in rows)
+    return check(minutes, float(script.duration_minutes), "script")
+
+
+def _follow_text_with_time(db: Session, script, card) -> Optional[dict]:
+    """A card's minutes follow its words. When the text no longer fits the card's time (much shorter or much longer than that time holds), the card takes the time its words need,
+    held inside the range for its type. Small edits change nothing. The other cards are NOT touched: the class may now be over or under its length, and the time check says by how much."""
+    from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
+    kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
+    if kind not in set(TEACHING_CARD_TYPES):
+        return None
+    profile = _script_profile(script)
+    from agents.rule_checker import spoken_text as _spoken_text
+    words = len(_spoken_text(card.content_script or "").split())
+    cur = float(card.duration_mins or 0)
+    if not words or not cur or min_words(cur, profile) <= words <= word_budget(cur, profile)[1]:
+        return None
+    wpm = float(DSA_LIMITS["words_per_minute"] if profile == "dsa" else LIMITS["words_per_minute"])
+    lo, hi = LIMITS["teaching_card_minutes"]
+    new = round(max(lo, min(hi, words / wpm)), 1)
+    if abs(new - cur) < 0.1:
+        return None
+    card.duration_mins, card.target_words = new, word_budget(new, profile)[0]
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    if planned and 1 <= card.card_index <= len(planned):
+        planned[card.card_index - 1]["duration_sec"] = int(round(new * 60))
+        outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
+        script.outline_json = json.dumps(outline)
+    db.flush()
+    _refresh_agenda_card(db, script)                                  # the written agenda card states the new times
+    return {"card_index": card.card_index, "from": cur, "to": new, "words": words, "direction": "longer" if new > cur else "shorter"}
+
+
+def _after_text_change(db: Session, script, card, minutes_were_asked: bool = False) -> dict:
+    """What the SME must be told after a card's words changed: its new time (when the words need a different one), and whether the class is now over or under its length."""
+    out = {}
+    change = None if minutes_were_asked else _follow_text_with_time(db, script, card)
+    if change:
+        out["time_change"] = change
+    out["time_check"] = _script_time_check(db, script)
+    return out
+
+
 def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
     """Give a written card the time the SME chose: held inside the range for its type, the other cards take up the difference (teaching and quiz cards first, then the opening
     cards) so the class still adds up to its length, and the outline's planned times follow. Returns what happened: the minutes the card got, whether the request had to be limited,
@@ -5933,10 +5994,12 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
         card.code_snippet, card.code_language = new_code, new_lang
         code_run = _fix_and_run_card_code(card)          # run it now, and let the AI fix it once if it does not run
     _reopen_if_approved(db, script_id, _actor)
+    extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None)
     db.commit()
     db.refresh(card)
 
     return {
+        **extras,
         "status": "REVISED",
         "card_index": card.card_index,
         "new_content_script": card.content_script,
