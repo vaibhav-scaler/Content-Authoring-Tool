@@ -20,10 +20,21 @@ def signature(card: Dict[str, Any]) -> str:
     return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:12]
 
 
+def tidy(text: str) -> str:
+    """A summary never ends with a second ', with code' once it has already said code: 'three code snippets, with code.' reads as a slip."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    stripped = re.sub(r",?\s+with code(?=\s*[.!]?$)", "", t, flags=re.I)
+    if stripped != t and re.search(r"\b(code|snippets?|function|loop)\b", stripped, re.I):
+        return stripped if re.search(r"[.!?]$", stripped) else stripped + "."
+    if stripped != t and re.search(r"\bwith\b", stripped, re.I):          # 'with worked comparisons, with code.' -> 'with worked comparisons and code.'
+        return re.sub(r",?\s+with code(?=\s*[.!]?$)", " and code", t, flags=re.I)
+    return t
+
+
 def fresh(card: Dict[str, Any]) -> Optional[str]:
     """The stored summary, if it still matches the card."""
     text = card.get("ai_summary")
-    return text if isinstance(text, str) and text.strip() and card.get("summary_sig") == signature(card) else None
+    return tidy(text) if isinstance(text, str) and text.strip() and card.get("summary_sig") == signature(card) else None
 
 
 def _prompt(cards: List[Dict[str, Any]]) -> str:
@@ -34,7 +45,7 @@ def _prompt(cards: List[Dict[str, Any]]) -> str:
     return ("You describe the cards of a live class outline for the teacher who is reviewing it, so they know what each card is for and what it will contain.\n"
             "For each card below write ONE or TWO short sentences (at most 40 words) in simple English. Say what the card does for the learner and what it will show or ask. "
             "Use only what is given: its type, title, note and agenda items. Do not invent facts, numbers or examples that are not there. Do not repeat the title word for word. "
-            "A quiz card checks or asks: say what it asks about. A card with has_code true includes code. No quotes, no markdown, no emoji.\n"
+            "A quiz card checks or asks: say what it asks about. Say that a card has code only when has_code is true, and say it once: never end a sentence with \"with code\" after already naming code, snippets or a function. No quotes, no markdown, no emoji.\n"
             "Reply with JSON only: {\"summaries\": [{\"i\": <the card's i>, \"text\": \"...\"}]}\n\nCARDS:\n" + json.dumps(rows, ensure_ascii=False))
 
 

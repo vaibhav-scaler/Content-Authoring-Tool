@@ -757,6 +757,9 @@ def _code_fit(card: Dict[str, Any]) -> int:
     return score
 
 
+_QUIZ_SHOWS_CODE = re.compile(r"\b(this|the|these|following|given|below)\s+(code|loops?|snippets?|functions?|programs?|calls?|nested loops?|recursion)\b", re.I)
+
+
 def plan_code(outline: Dict[str, Any], code_ratio: Optional[int]) -> Dict[str, Any]:
     """Decide exactly which cards carry code, so the share matches the SME's ratio. The target is that percent of ALL cards (the rule checker measures it
     the same way). Only teaching cards can carry code. Cards are taken best-suited first (see _code_fit), and within the same suitability evenly spread
@@ -768,11 +771,12 @@ def plan_code(outline: Dict[str, Any], code_ratio: Optional[int]) -> Dict[str, A
         return outline
     target = round(max(0, min(100, int(code_ratio))) / 100.0 * len(cards))
     eligible = [c for c in cards if c.get("card_type") in LEVEL_CARD_TYPES and not is_logistics(c)]
-    quizzes = [c for c in cards if c.get("card_type") == "quiz"]               # a quiz can show a short piece of code and ask what it prints or costs
+    quizzes = [c for c in cards if c.get("card_type") == "quiz"]
+    shows_code = [q for q in quizzes if _QUIZ_SHOWS_CODE.search(q.get("title") or "")][:target]     # "which Big-O fits this code?" cannot be asked without the code: it carries code, and counts toward the share               # a quiz can show a short piece of code and ask what it prints or costs
     tiers: Dict[int, List[Dict[str, Any]]] = {}
     for c in eligible:
         tiers.setdefault(_code_fit(c), []).append(c)
-    chosen: List[Dict[str, Any]] = []
+    chosen: List[Dict[str, Any]] = list(shows_code)
     for score in sorted(tiers, reverse=True):
         if len(chosen) >= target:
             break
@@ -814,19 +818,59 @@ def quiz_after_topic(outline: Dict[str, Any], agendas: Optional[List[str]] = Non
 _PREFIX = re.compile(r"^\s*(predict|quiz|check|bridge|recall|test yourself)\s*:\s*", re.I)
 
 
+_TOPIC_STOP = set("""check checks quiz predict bridge recall test yourself which what when where why how does did this that these those with without from into than then
+there here have has had are was were will would should could can the and for not you your our their its who whom whose each every one two three more most less some any
+many much same different about after before first last next also only just like over under all both either use used using look looks line lines run runs step steps code result
+output value values give gives get gets make makes take takes need needs fits fit fast faster slow slower right wrong true false tell show shows pick choose option options answer""".split())
+
+
+def _terms(text: str) -> set:
+    """The words of a title that name a topic: lower case, a plural reduced to its singular, the words every title uses left out. 'Big-O' stays one word."""
+    out = set()
+    for w in re.findall(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", str(text or "").lower()):
+        w = w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+        if len(w) >= 3 and w not in _TOPIC_STOP:
+            out.add(w)
+    return out
+
+
+def _taught_later_by(outline_cards: List[Dict[str, Any]], k: int) -> Optional[Dict[str, Any]]:
+    """The first teaching card AFTER position k whose agenda items name a topic the quiz at k asks about, when no card up to k mentions that topic at all (so the quiz tests
+    something nobody has taught yet). None when the quiz asks only about what came before it."""
+    quiz = outline_cards[k]
+    asked = _terms(quiz.get("title"))
+    last = next((c for c in reversed(outline_cards[:k]) if c.get("card_type") in ("concept", "problem", "walkthrough")), None)
+    if last is not None and asked & (_terms(last.get("title")) | set().union(*[_terms(a) for a in (last.get("agenda_items") or [])] or [set()])):
+        return None                                                  # it shares words with the card just before it: it asks about that card
+    before = set()
+    for c in outline_cards[:k]:
+        if c.get("card_type") in ("concept", "problem", "walkthrough"):
+            before |= _terms(c.get("title")) | set().union(*[_terms(a) for a in (c.get("agenda_items") or [])] or [set()])
+    for c in outline_cards[k + 1:]:
+        if c.get("card_type") not in ("concept", "problem", "walkthrough"):
+            continue
+        topic = set().union(*[_terms(a) for a in (c.get("agenda_items") or [])] or [set()])
+        if (asked & topic) - before:
+            return c
+    return None
+
+
 def fix_foreshadowing_quizzes(outline: Dict[str, Any]) -> Dict[str, Any]:
-    """A DSA quiz checks what was just taught. The model sometimes plans a "Bridge:" quiz that looks ahead (it asks about the NEXT topic, which no card has taught yet) and
-    files it under the topic before. Such a quiz is handed to the topic it really asks about, and quiz_after_topic then places it after that topic's teaching. When that
-    topic already has a quiz of its own, the look-ahead quiz is dropped, because two quizzes on one topic are the same question asked twice. Only call it before cards are written."""
+    """A DSA quiz checks what was just taught. A quiz that asks about a topic taught only AFTER it (a "Bridge:" quiz that looks ahead, or a "Check:" quiz that names a term
+    the next cards introduce) is handed to the topic it really asks about, and quiz_after_topic then places it after that topic's teaching. When that topic already has a
+    quiz of its own, the look-ahead quiz is dropped, because two quizzes on one topic are the same question asked twice. Only call it before cards are written."""
     if not isinstance(outline, dict) or not outline.get("sections"):
         return outline
     teaching = ("concept", "problem", "walkthrough")
     cards = _cards_in_order(outline)
     dropped = []
-    for k, q in enumerate(list(cards)):
-        if q.get("card_type") != "quiz" or not re.match(r"^\s*bridge\s*:", q.get("title") or "", re.I):
+    for q in list(cards):
+        if q.get("card_type") != "quiz" or q not in cards:
             continue
-        nxt = next((c for c in cards[k + 1:] if c.get("card_type") in teaching), None)
+        k = cards.index(q)
+        nxt = _taught_later_by(cards, k)
+        if nxt is None and re.match(r"^\s*bridge\s*:", q.get("title") or "", re.I):
+            nxt = next((c for c in cards[k + 1:] if c.get("card_type") in teaching), None)       # a "Bridge:" quiz looks ahead by its own name
         if nxt is None or not nxt.get("agenda_items"):
             continue
         own = {str(a).strip().lower() for a in (nxt.get("agenda_items") or [])}
@@ -981,7 +1025,7 @@ def ensure_topic_quizzes(outline: Dict[str, Any], agendas: Optional[List[str]], 
         while f"QZ{n}" in ids:
             n += 1
         short = item if len(item) <= 60 else item[:57].rstrip() + "..."
-        quiz = {"card_id": f"QZ{n}", "card_type": "quiz", "title": (f"Check: {short}" if _QUIZ_AFTER[0] else f"Predict: {short}"), "duration_sec": 150, "agenda_items": [item], "outcomes": [],
+        quiz = {"card_id": f"QZ{n}", "card_type": "quiz", "title": (f"Check: quick question on {short}" if _QUIZ_AFTER[0] else f"Predict: {short}"), "duration_sec": 150, "agenda_items": [item], "outcomes": [],
                 "teaching_shape_note": ("Check what was just taught: one short question about this topic, with tempting wrong options. The cards before it taught the answer."
                                         if _QUIZ_AFTER[0] else
                                         "Ask first: one short predict question about this topic, with tempting wrong options. The cards right after it answer it, so do not explain the answer here.")}
@@ -1079,7 +1123,7 @@ def fit_outline_to_rules(outline: Dict[str, Any], target_minutes: int, agendas: 
             ref = (_QUIZ_AFTER[0] and next((c for c in reversed(cards[:k]) if c.get("card_type") in ("concept", "problem", "walkthrough")), None)) or nxt
             topic = _card_subject(ref.get("title")) if ref else " ".join(asked.split()[:5])
             topic = re.sub(r"^(?:what|why|how)\s+(?:is|are|do|does)\s+", "", topic.strip().rstrip("?!. "), flags=re.I) or topic   # "What Is Logic?" asks about "Logic", with no second question mark
-            q["title"] = (f"Check: {topic}" if _QUIZ_AFTER[0] else f"Predict: What Do You Already Know About {topic}?")[:120]
+            q["title"] = (f"Check: quick question on {topic}" if _QUIZ_AFTER[0] else f"Predict: What Do You Already Know About {topic}?")[:120]
         elif _QUIZ_AFTER[0] and asked:
             q["title"] = ("Check: " + asked)[:120]                  # one prefix for every DSA quiz, whatever the model wrote (Quiz, Predict, Bridge)
     # 4. minutes: caps first, then the total

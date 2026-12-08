@@ -364,6 +364,7 @@ function setupEventListeners() {
   // Action Buttons
   document.getElementById("initScriptBtn")?.addEventListener("click", onInitScript);
   document.getElementById("outlineGtgBtn")?.addEventListener("click", onOutlineGtg);
+  document.getElementById("outlineReviewedBox")?.addEventListener("change", syncOutlineReviewGate);
   document.getElementById("outlineRethinkBtn")?.addEventListener("click", onOutlineRethink);
   document.getElementById("draftAllBtn")?.addEventListener("click", onDraftAllRemaining);
   document.getElementById("exportMdBtn")?.addEventListener("click", onExportMarkdown);
@@ -2452,6 +2453,12 @@ function renderOutlineGate(outlineData) {
 
   const minsElem = document.getElementById("outlineTotalMins");
   if (minsElem) minsElem.textContent = outlineData.total_duration_mins ? outlineData.total_duration_mins.toFixed(1) : "90.0";
+  document.getElementById("outlineTimeCheck")?.remove();
+  { const box = document.getElementById("outlineReviewedBox"); if (box) { box.checked = outlineReviewedScript === currentScriptId; syncOutlineReviewGate(); } }
+  if (outlineData.time_check && outlineData.time_check.status !== "ok") {
+    const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.innerHTML = timeCheckHtml(outlineData.time_check);
+    const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(box, list);
+  }
   const countElem = document.getElementById("outlineCardCount");
   if (countElem) countElem.textContent = outlineData.total_cards || (outlineData.cards ? outlineData.cards.length : 0);
 
@@ -2466,42 +2473,61 @@ function renderOutlineGate(outlineData) {
   const KIND_LABEL = { diagram: "Diagram", animation: "Animation", image: "Image" };
   const VISUAL_MAKER = { diagram: "made by Claude", image: "made by Gemini", animation: "made by Claude" };
 
-  // The SME's plan, in one line: the beginner/advanced split and the code ratio, as it was planned onto the cards
+  // One compact summary instead of several boxes: the numbers as small tags, the long sentences folded under "More details". A warning stays in view.
   document.getElementById("outlinePlanSummary")?.remove();
-  const plan = outlineData.plan_summary;
-  if (plan) {
-    const mins = plan.level_minutes || {};
-    const arc = plan.beginner_pct === null || plan.beginner_pct === undefined ? "" :
-      (plan.beginner_pct >= 100 ? "All beginner level." : plan.beginner_pct <= 0 ? "All advanced level." :
-       `Starts at beginner level (${mins.beginner || 0} min), steps up${mins.bridge ? ` at one bridge card (${mins.bridge} min)` : ""}, then goes advanced (${mins.advanced || 0} min): ${plan.beginner_pct}% beginner, ${plan.advanced_pct}% advanced.`);
-    const box = document.createElement("div");
-    box.id = "outlinePlanSummary";
-    box.style.cssText = "margin: 10px 0; padding: 10px 14px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px; font-size: 0.88rem;";
-    box.innerHTML = `<strong>Your plan:</strong> ${escapeHtml(arc)} ${plan.code_ratio !== null && plan.code_ratio !== undefined ? `${plan.coded_cards} of ${plan.cards} cards carry code (about ${Math.round(100 * plan.coded_cards / Math.max(1, plan.cards))}%, you asked for ${plan.code_ratio}%).` : ""}`;
-    grid.parentNode.insertBefore(box, grid);
-  }
-
-  // The classes around this one: what it builds on, and what it must not teach
   document.getElementById("outlineContinuity")?.remove();
-  const cont = outlineData.continuity;
-  if (cont) {
-    const prev = cont.previous;
-    const upcoming = cont.upcoming || [];
-    const prevLine = !prev
-      ? "This is the first class of its module: nothing has been taught before it."
-      : (!prev.approved && prev.draft
-          ? `Continues from Class ${prev.number} "${escapeHtml(prev.title)}". Its script is not approved yet, so this class follows its newest draft. If that draft changes, check the opening of this script again.`
-      : prev.approved && prev.has_record
-          ? `Continues from Class ${prev.number} "${escapeHtml(prev.title)}" (script approved${prev.approved_by ? " by " + escapeHtml(prev.approved_by) : ""}${prev.approved_at ? " on " + escapeHtml(prev.approved_at) : ""}). Learners already know what it taught, and this class starts where it stopped.`
-          : `Class ${prev.number} "${escapeHtml(prev.title)}" has no approved script yet, so there is no record of what it taught. Ask the Module Owner to approve it first, or this class can only assume its agenda was covered.`);
-    const warn = prev && !(prev.approved && prev.has_record);
-    const box2 = document.createElement("div");
-    box2.id = "outlineContinuity";
-    box2.style.cssText = `margin: 10px 0; padding: 10px 14px; border: 1px solid ${warn ? "#f59e0b" : "var(--border-color, #cbd5e1)"}; border-radius: 8px; font-size: 0.88rem; ${warn ? "background: rgba(245, 158, 11, 0.08);" : ""}`;
-    box2.innerHTML = `<div>${prevLine}</div>` + (upcoming.length
-      ? `<div style="margin-top: 4px; color: var(--text-muted);">Not taught here (they come later): ${upcoming.slice(0, 5).map(u => `Class ${u.number} "${escapeHtml(u.title)}"`).join(", ")}${upcoming.length > 5 ? ` and ${upcoming.length - 5} more` : ""}.</div>`
-      : `<div style="margin-top: 4px; color: var(--text-muted);">This is the last class of the module.</div>`);
-    grid.parentNode.insertBefore(box2, grid);
+  document.getElementById("outlineSummary")?.remove();
+  {
+    const plan = outlineData.plan_summary, cont = outlineData.continuity, tc = outlineData.time_check;
+    const chip = (text, tone) => `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.8rem;font-weight:600;white-space:nowrap;` +
+      (tone === "ok" ? "background:#dcfce7;color:#166534;" : tone === "warn" ? "background:#fef3c7;color:#78350f;" : "background:var(--bg-secondary, #f1f5f9);color:var(--text-primary, #334155);") + `">${escapeHtml(text)}</span>`;
+    const chips = [];
+    if (tc) chips.push(chip(tc.status === "ok" ? `${tc.target} min \u2713` : `${tc.minutes} of ${tc.target} min`, tc.status === "ok" ? "ok" : "warn"));
+    chips.push(chip(`${(outlineData.cards || []).length} cards`));
+    const overlapFlags = Array.isArray(outlineData.overlap_flags) ? outlineData.overlap_flags : [];
+    const details = [];
+    if (plan) {
+      const mins = plan.level_minutes || {};
+      if (plan.beginner_pct !== null && plan.beginner_pct !== undefined) {
+        chips.push(chip(plan.beginner_pct >= 100 ? "All beginner" : plan.beginner_pct <= 0 ? "All advanced" : `${plan.beginner_pct}% beginner \u00b7 ${plan.advanced_pct}% advanced`));
+        details.push(plan.beginner_pct >= 100 ? "All beginner level." : plan.beginner_pct <= 0 ? "All advanced level." :
+          `Starts at beginner level (${mins.beginner || 0} min), steps up${mins.bridge ? ` at one bridge card (${mins.bridge} min)` : ""}, then goes advanced (${mins.advanced || 0} min).`);
+      }
+      if (plan.code_ratio !== null && plan.code_ratio !== undefined) {
+        chips.push(chip(`${plan.coded_cards} of ${plan.cards} cards with code`));
+        details.push(`${plan.coded_cards} of ${plan.cards} cards carry code (about ${Math.round(100 * plan.coded_cards / Math.max(1, plan.cards))}%, you asked for ${plan.code_ratio}%).`);
+      }
+    }
+    let warnLine = "", later = null;
+    if (cont) {
+      const prev = cont.previous, upcoming = cont.upcoming || [];
+      if (!prev) { chips.push(chip("First class of the module")); }
+      else {
+        const ok = prev.approved && prev.has_record;
+        chips.push(chip(`Continues from Class ${prev.number}`, ok ? "" : "warn"));
+        const line = (!prev.approved && prev.draft)
+          ? `Continues from Class ${prev.number} "${prev.title}". Its script is not approved yet, so this class follows its newest draft. If that draft changes, check the opening of this script again.`
+          : ok ? `Continues from Class ${prev.number} "${prev.title}" (script approved${prev.approved_by ? " by " + prev.approved_by : ""}${prev.approved_at ? " on " + prev.approved_at : ""}). Learners already know what it taught.`
+          : `Class ${prev.number} "${prev.title}" has no approved script yet, so there is no record of what it taught. Ask the Module Owner to approve it first, or this class can only assume its agenda was covered.`;
+        details.push(line);
+        if (!ok) warnLine = line;                                            // a warning is not folded away
+      }
+      if (upcoming.length) {
+        const firstPart = t => String(t).split(":")[0].trim();
+        const same = upcoming.length > 1 && upcoming.every(u => firstPart(u.title) === firstPart(upcoming[0].title) && String(u.title).includes(":"));
+        const short = u => (same ? String(u.title).slice(String(u.title).indexOf(":") + 1) : String(u.title)).replace(/^[\s:]+/, "").trim();
+        later = { label: `Later classes, not taught here${same ? " (" + firstPart(upcoming[0].title) + ")" : ""}`, items: upcoming.map(u => `${u.number}. ${short(u)}`) };
+      } else details.push("This is the last class of the module.");
+    }
+    if (!overlapFlags.length) chips.push(chip("No overlap with other classes \u2713", "ok"));
+    const box = document.createElement("div");
+    box.id = "outlineSummary";
+    box.style.cssText = "margin:10px 0;padding:10px 14px;border:1px solid var(--border-color, #cbd5e1);border-radius:10px;";
+    box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${chips.join("")}</div>` +
+      (warnLine ? `<div style="margin-top:8px;padding:6px 10px;border-radius:6px;background:rgba(245,158,11,0.1);border:1px solid #f59e0b;font-size:0.84rem;">${escapeHtml(warnLine)}</div>` : "") +
+      ((details.length || later) ? `<details style="margin-top:8px;font-size:0.84rem;color:var(--text-muted);"><summary style="cursor:pointer;font-weight:600;">More details</summary>${details.map(d => `<div style="margin-top:4px;">${escapeHtml(d)}</div>`).join("")}` +
+        (later ? `<div style="margin-top:8px;font-weight:600;">${escapeHtml(later.label)}</div><ol style="margin:4px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 16px;">${later.items.map(i => `<li>${escapeHtml(i)}</li>`).join("")}</ol>` : "") + `</details>` : "");
+    grid.parentNode.insertBefore(box, grid);
   }
 
   // Overlap with the other classes of the module, shown before the SME approves the outline
@@ -2513,7 +2539,7 @@ function renderOutlineGate(outlineData) {
   ob.innerHTML = flags.length
     ? `<div class="ol-overlap-head">Overlap with other classes (${flags.length})</div><div class="ol-overlap-sub">Check these before you approve the outline. Edit the card, or approve it if the overlap is intended.</div><ul>${flags.map(f => `<li>${f.card_index ? `<a href="javascript:void(0)" onclick="document.getElementById('outlineCardsList')?.children[${Number(f.card_index) - 1}]?.scrollIntoView({behavior:'smooth',block:'center'})">Card ${Number(f.card_index)}${f.card_title ? ` &ldquo;${escapeHtml(f.card_title)}&rdquo;` : ""}</a>: ` : ""}${escapeHtml(f.note || "")}${f.topic ? ` <span class="ol-topic">(${escapeHtml(f.topic)})</span>` : ""}${f.kind === "upcoming" && f.card_index ? ` <button type="button" class="btn btn-secondary ol-fix" onclick="fixOverlap(${Number(f.card_index)}, ${JSON.stringify(f.topic || "").replace(/"/g, "&quot;")}, ${JSON.stringify(f.class_title || "").replace(/"/g, "&quot;")})">Fix this</button>` : ""}</li>`).join("")}</ul>`
     : `<div class="ol-overlap-head ok">No overlap found with the classes before or after this one.</div>`;
-  grid.parentNode.insertBefore(ob, grid);
+  if (flags.length) grid.parentNode.insertBefore(ob, grid);                     // no overlap is a tag in the summary, not a box
 
   // Render cards with Edit and Chat buttons on each card
   outlineData.cards.forEach((c) => {
@@ -2530,7 +2556,7 @@ function renderOutlineGate(outlineData) {
           <span class="card-time-badge">${c.duration_mins}m</span>
         </div>
         <div class="outline-card-title">${escapeHtml(c.title)}</div>
-        <div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>
+        ${/^(welcome|instructor[_ ]note)$/i.test(String(c.pedagogical_phase || "")) ? "" : `<div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>`}
         ${c.description ? `<div class="outline-card-purpose" id="outlineCardPurpose_${c.card_index}"><span class="outline-card-purpose-label">What this card is for</span>${escapeHtml(c.description)}</div>` : ""}
         <div class="outline-card-bottom">
           <span class="phase-tag">${escapeHtml(c.pedagogical_phase)}</span>
@@ -2931,6 +2957,7 @@ async function onOutlineRethink() {
     });
     const data = await res.json();
     currentOutlineCards = data.cards || [];
+    resetOutlineReview();                       // a new outline is a new draft: it has to be read again
     renderOutlineGate(data);
   } finally {
     hideLoader();
@@ -2941,7 +2968,25 @@ async function onOutlineRethink() {
 let currentDraftSectionIndex = 1;
 let totalSectionsCount = 4;
 
+// The outline is an AI draft: the Approve button works only after the author says they read it. A new script or a regenerated outline asks again.
+let outlineReviewedScript = null;
+function syncOutlineReviewGate() {
+  const box = document.getElementById("outlineReviewedBox"), btn = document.getElementById("outlineGtgBtn");
+  if (!box || !btn) return;
+  if (box.checked) outlineReviewedScript = currentScriptId;
+  btn.disabled = !box.checked;
+  btn.title = box.checked ? "" : "This outline is an AI draft. Read it, tick the box above, then approve.";
+}
+function resetOutlineReview() {
+  const box = document.getElementById("outlineReviewedBox");
+  if (box) box.checked = false;
+  outlineReviewedScript = null;
+  syncOutlineReviewGate();
+}
+
 async function onOutlineGtg() {
+  const reviewed = document.getElementById("outlineReviewedBox");
+  if (reviewed && !reviewed.checked) { alert("This outline is an AI-generated draft. Read every card, edit what needs it, tick \"I have read every card and checked the outline myself\", then approve."); return; }
   if (!confirm("Are you sure you want to approve the Outline (GTG) and start drafting Card 1?")) return;
   try {
     showLoader("Locking Outline [GTG] & Drafting Card 1 with Claude Sonnet...");
@@ -3670,7 +3715,7 @@ window.regenerateQuiz = regenerateQuiz;
 window.approveQuiz = approveQuiz;
 
 // ---- the class clock: where every card sits on the clock, and whether its words fit its time -----------------------------------------------------
-const SPEAKING_WORDS_PER_MINUTE = 90;
+let SPEAKING_WORDS_PER_MINUTE = 90;          // set from the class: a DSA class is measured at a slower pace than the usual one
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.round(sec || 0));
@@ -3695,10 +3740,22 @@ function timingChips(c) {
 }
 
 // the whole class on one line and one bar: planned minutes against the class length, how long the words take to say, and every card in order
-function renderClassTimeline() {
-  // the class agenda is part of the welcome card, so there is no separate box
+// A plain message when the class does not add up to the length that was chosen: how far off it is and what to do about it.
+function timeCheckHtml(check) {
+  if (!check) return "";
+  const bad = check.status !== "ok";
+  const style = bad ? "background:#fef3c7;border:1px solid #f59e0b;color:#78350f;" : "background:#dcfce7;border:1px solid #86efac;color:#166534;";
+  return `<div class="time-check time-check-${escapeHtml(check.status)}" role="status" style="${style}margin:8px 0;padding:8px 12px;border-radius:8px;font-size:0.86rem;">` +
+         `${bad ? "<strong>" + (check.status === "under" ? "Under the class length. " : "Over the class length. ") + "</strong>" : ""}${escapeHtml(check.message)}</div>`;
+}
+
+// The class's time, under the title of the written script: planned minutes and how long the words take to say, against the chosen class length
+function renderClassTimeline(cards, script) {
   const panel = document.getElementById("classTimelinePanel");
-  if (panel) panel.innerHTML = "";
+  if (!panel) return;
+  if (script && script.words_per_minute) SPEAKING_WORDS_PER_MINUTE = script.words_per_minute;
+  const t = (script && script.time_check) || {};
+  panel.innerHTML = timeCheckHtml(t.planned) + timeCheckHtml(t.spoken);
 }
 
 // ---- the before-the-class setup checklist of a programming class -------------------------------------------------------------------------

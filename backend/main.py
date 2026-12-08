@@ -2492,17 +2492,12 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
             card_idx += 1
 
     total_target = float(script.duration_minutes)
-    if flat_cards:
-        current_sum = round(sum(c.get("duration_mins", 0) for c in flat_cards), 1)
-        rem = round(total_target - current_sum, 1)
-        if rem != 0:
-            mid = len(flat_cards) // 2
-            flat_cards[mid]["duration_mins"] = round(flat_cards[mid]["duration_mins"] + rem, 1)
+    total_shown, time_note = _outline_minutes(flat_cards, total_target)
 
     return OutlineResponse(
         script_id=script.id,
         class_title=effective_title,
-        total_duration_mins=total_target,
+        total_duration_mins=total_shown, time_check=time_note,
         total_cards=len(flat_cards),
         cards=flat_cards,
         sections=sections,
@@ -2920,6 +2915,20 @@ def _outline_overlaps(script, outline_data) -> list:
     return out
 
 
+def _outline_minutes(flat_cards: list, target: float):
+    """(minutes to show, the time check). A gap of rounding size is put on the middle card so the list adds up exactly; a real gap is never hidden: it is reported."""
+    from agents.time_check import check, ROUNDING
+    if not flat_cards:
+        return target, None
+    total = round(sum(c.get("duration_mins", 0) for c in flat_cards), 1)
+    rem = round(target - total, 1)
+    if rem and abs(rem) <= ROUNDING:
+        mid = len(flat_cards) // 2
+        flat_cards[mid]["duration_mins"] = round(flat_cards[mid]["duration_mins"] + rem, 1)
+        total = round(target, 1)
+    return total, check(total, target, "outline")
+
+
 def _outline_checks(script, outline_data):
     if not isinstance(outline_data, dict):
         return []
@@ -3183,17 +3192,12 @@ def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False
         flat_cards = outline_data
 
     total_target = float(script.duration_minutes)
-    if flat_cards:
-        current_sum = round(sum(c.get("duration_mins", 0) for c in flat_cards), 1)
-        rem = round(total_target - current_sum, 1)
-        if rem != 0:
-            mid = len(flat_cards) // 2
-            flat_cards[mid]["duration_mins"] = round(flat_cards[mid]["duration_mins"] + rem, 1)
+    total_shown, time_note = _outline_minutes(flat_cards, total_target)
 
     return OutlineResponse(
         script_id=script.id,
         class_title=effective_title,
-        total_duration_mins=total_target,
+        total_duration_mins=total_shown, time_check=time_note,
         total_cards=len(flat_cards),
         cards=flat_cards,
         sections=sections,
@@ -3387,17 +3391,12 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
                 card_idx += 1
 
         total_target = float(script.duration_minutes)
-        if flat_cards:
-            current_sum = round(sum(c.get("duration_mins", 0) for c in flat_cards), 1)
-            rem = round(total_target - current_sum, 1)
-            if rem != 0:
-                mid = len(flat_cards) // 2
-                flat_cards[mid]["duration_mins"] = round(flat_cards[mid]["duration_mins"] + rem, 1)
+        total_shown, time_note = _outline_minutes(flat_cards, total_target)
 
         return OutlineResponse(
             script_id=script.id,
             class_title=effective_title,
-            total_duration_mins=total_target,
+            total_duration_mins=total_shown, time_check=time_note,
             total_cards=len(flat_cards),
             cards=flat_cards,
             sections=sections,
@@ -5241,8 +5240,18 @@ def _build_script_detail(script_id: int, db: Session):
             word_budget=_word_budget(c.duration_mins, _profile)[0], words_max=_word_budget(c.duration_mins, _profile)[1]
         ))
 
+    from agents.time_check import check as _time_check, spoken as _time_spoken
+    from agents.shared_context import DSA_LIMITS as _DSA, LIMITS as _LIM
+    wpm = float(_DSA["words_per_minute"] if _profile == "dsa" else _LIM["words_per_minute"])
+    planned_n = _planned_cards(script)
+    spoken_total = sum(c_.spoken_words or 0 for c_ in cards_out)
+    time_info = {"planned": _time_check(sum(float(c_.duration_mins or 0) for c_ in cards_out), float(script.duration_minutes), "script") if cards_out else None,
+                 "spoken": _time_spoken(spoken_total, wpm, float(script.duration_minutes), len(cards_out), planned_n) if cards_out else None}
+    if time_info["planned"] and planned_n is not None and len(cards_out) < planned_n:
+        time_info["planned"] = None                                  # only some cards are written: the whole class cannot be judged yet
     return ScriptDetailResponse(
-        planned_cards=_planned_cards(script),
+        time_check=time_info, words_per_minute=wpm,
+        planned_cards=planned_n,
         id=script.id,
         class_id=cls.id,
         class_title=_effective_title(script),

@@ -5278,3 +5278,8 @@ body.dark-theme .hp-google-signin { background: #fff; color: #1f2937; }
 
 /* The plan note or agenda items under a card title can be long (the opening cards carry the instruction to the writer): show five lines, the rest on hover */
 .outline-card-desc-clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* the outline screen's top: the AI notice, the summary and any overlap warning sit close together as one block */
+#outlineGate { gap: 12px; }
+#outlineGate > #outlineAiNotice, #outlineGate > #outlineSummary, #outlineGate > #outlineTimeCheck, #outlineGate > .ol-overlap { margin: 0 !important; }
+#outlineGate > #outlineTimeCheck .time-check { margin: 0 !important; }

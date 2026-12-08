@@ -14,7 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=44.0">
+  <link rel="stylesheet" href="styles.css?v=44.1">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -432,6 +432,13 @@
             <button id="outlineRethinkBtn" class="btn btn-warning">Regenerate outline</button>
             <button id="outlineGtgBtn" class="btn btn-success">Approve outline & write script</button>
           </div>
+        </div>
+
+        <div id="outlineAiNotice" role="note" style="margin:8px 0;padding:8px 14px;border:1px solid #f59e0b;background:#fef3c7;color:#78350f;border-radius:10px;font-size:0.88rem;line-height:1.45;">
+          <strong>AI-generated draft.</strong> Read every card, edit, delete or add what needs it, then approve. The script is written from what you approve.
+          <label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="outlineReviewedBox"> I have read every card and checked the outline myself
+          </label>
         </div>
 
         <div id="outlineCardsList" class="outline-deck-grid"></div>
@@ -1779,7 +1786,7 @@
   </div>
 
   <script src="code_trace.js?v=2.0"></script>
-  <script src="app.js?v=73.5"></script>
+  <script src="app.js?v=73.10"></script>
 </body>
 
 </html>

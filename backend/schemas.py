@@ -184,6 +184,7 @@ class OutlineResponse(BaseModel):
     continuity: Optional[Dict[str, Any]] = None        # the class before this one (and whether its script is approved) and the upcoming classes not to teach
     overlap_analysis: Optional[str] = "No overlap detected with previous/subsequent classes in module."
     agenda_items: Optional[List[str]] = None             # the SME's agenda items, for the Add card form
+    time_check: Optional[Dict[str, Any]] = None            # do the planned minutes add up to the class length: status ok/under/over and a message saying what to do
     overlap_flags: Optional[List[Dict[str, Any]]] = None   # cards that plan something an earlier or a later class of the module teaches (FR-10)
 
 class OutlineApprovalRequest(BaseModel):
@@ -304,6 +305,8 @@ class ScriptDetailResponse(BaseModel):
     review_passed: Optional[bool] = None
     review_score: Optional[float] = None
     review_at: Optional[datetime.datetime] = None
+    time_check: Optional[Dict[str, Any]] = None  # the written cards' minutes, and how long their words take to say, against the class length
+    words_per_minute: Optional[float] = None     # the speaking pace this class is measured at
     planned_cards: Optional[int] = None          # how many cards the approved outline plans, so a script with only some of them written does not look finished
     approved_by_name: Optional[str] = None
     approved_at: Optional[datetime.datetime] = None
