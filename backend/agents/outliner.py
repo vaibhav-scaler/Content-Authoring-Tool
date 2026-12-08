@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from agents.shared_context import CARD_TYPES, LIMITS, TEACHING_CARD_TYPES, break_minutes, cards_for_duration, is_break_card, is_break_text
+from agents.shared_context import CARD_TYPES, LIMITS, SME_SECTION_TYPES, TEACHING_CARD_TYPES, break_minutes, cards_for_duration, is_break_card, is_break_text
 
 from agents.llm import call_llm_json, llm_configured
 
@@ -104,6 +104,117 @@ Produce a STRUCTURALLY DIFFERENT outline, not a reworded one. Change section gro
 """
 
 
+def agenda_from_instruction(feedback: Optional[str], current_agenda: List[str], script_id: Optional[int] = None) -> Optional[List[str]]:
+    """The new class agenda when the SME's ReThink instruction asks to change it ("change the agenda into this: ..."), else None.
+    The agenda is the class scope: the outliner may not override it, so without this step a request to change it was ignored and the same outline came back.
+    Only an instruction that mentions the agenda is looked at, and the SME's own wording is kept."""
+    text = (feedback or "").strip()
+    if not text or not re.search(r"\bagenda", text, re.I):
+        return None
+    prompt = (
+        "An SME is giving instructions to rework a class outline. Decide whether they ask to CHANGE or REPLACE the class agenda.\n"
+        "If they do, return the new agenda: the items they list, in their order and in their own wording, one per item. Remove only bullets, numbers and dashes in front of an item. "
+        "Do not reword, merge, add or drop items. An item may run straight into another instruction on the same line "
+        "(for example \"Big-O lies and then based on that regenerate the other cards\"): keep the item (\"Big-O lies\") and leave the instruction out.\n"
+        "If they only mention the agenda without asking to change it (for example \"keep the agenda\"), return replace false.\n"
+        'Return ONLY JSON: {"replace": true or false, "agenda": ["item", ...]}\n\n'
+        f"CURRENT AGENDA:\n{json.dumps(current_agenda or [], ensure_ascii=False)}\n\nSME INSTRUCTION:\n{text[:3000]}"
+    )
+    try:
+        got = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=800, agent="outline_assist", script_id=script_id)
+    except Exception as e:                                     # the outline is still made, from the agenda the script has
+        print(f"Agenda change not read from the instruction ({str(e)[:100]})")
+        return None
+    if not isinstance(got, dict) or got.get("replace") is not True:
+        return None
+    items = [re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", str(i)).strip() for i in (got.get("agenda") or []) if str(i).strip()]
+    items = list(dict.fromkeys(i for i in items if i))[:12]
+    return items or None
+
+
+def _clip(text: str, n: int = 80) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= n else text[: n - 1].rstrip() + "\u2026"
+
+
+_LEVEL_WORDS = {"beginner": "Beginner level: plain words, one small step at a time.", "bridge": "A bridge: the class steps up here from the basics to the deeper idea.",
+                "advanced": "Advanced level: edge cases and trade-offs, for learners who have the basics."}
+_VISUAL_WORD = {"mermaid": "a diagram", "diagram": "a diagram", "animation": "an animation", "image": "an image"}
+
+
+def _plain_title(card: Dict[str, Any]) -> str:
+    """The card's own title as its one-line summary, without a type prefix such as "Check:" or "FAQ:"."""
+    t = re.sub(r"^\s*(predict|quiz|check|bridge|recap|faq|going deeper|walkthrough|concept|problem)\s*:\s*", "", str(card.get("title") or ""), flags=re.I).strip()
+    return t.rstrip("?!. ") or str(card.get("title") or "").strip()
+
+
+def _own_note(card: Dict[str, Any]) -> str:
+    """The card's planning note when it says something specific (the generic default is skipped)."""
+    n = re.sub(r"\s+", " ", str(card.get("teaching_shape_note") or "")).strip()
+    return "" if (not n or n.startswith("Why -> What") or n.lower().startswith(("chat question first", "ask first", "check what was just taught"))) else n
+
+
+def describe_card(card: Dict[str, Any], outline: Dict[str, Any]) -> str:
+    """One or two plain sentences for the outline screen: what this card is for and what it will contain, so the SME does not have to guess from the title.
+    Built from the card's own summary (its title and planning note, so an edit to either changes it), its type, level, code and pictures, and its place among the
+    other cards. No model call, so it always matches the plan on screen."""
+    kind = str(card.get("card_type") or "").lower()
+    from agents.card_summary import fresh
+    written = fresh(card)
+    if written and kind not in ("welcome", "agenda", "instructor_note", "announcement", "custom"):
+        return written                                                  # the model's own summary, while it still matches the card
+    subject = _plain_title(card)
+    if not subject or _KIND_WORDS.match(subject) or len(subject.split()) < 2:            # a bare "FAQ" or "Recap" says nothing: use what the card covers
+        subject = "; ".join(_clip(a, 60) for a in (card.get("agenda_items") or []) if str(a).strip())[:110] or subject
+    subject = _clip(subject, 110)
+    note = _clip(_own_note(card), 140)
+    if kind == "welcome":
+        return "Opens the class with a short, warm welcome and leads into the agenda. Nothing is taught here."
+    if kind == "agenda":
+        n = len(card.get("agenda_items") or [])
+        return f"Reads the agenda aloud, one line for each of the {n} items with how long it takes. Nothing is taught here." if n else "Reads the agenda aloud, with how long each item takes. Nothing is taught here."
+    if kind == "instructor_note":
+        return _clip(card.get("teaching_shape_note"), 160) or "A note for the instructor. It is not read aloud to the class."
+    if kind in ("announcement", "custom"):
+        return ("An announcement for the class. " if kind == "announcement" else "A section of your own. ") + "It says only what you write for it; it is not an agenda topic."
+    cards = _cards_in_order(outline) if isinstance(outline, dict) and outline.get("sections") else []
+    here = next((k for k, c in enumerate(cards) if c is card), None)
+    if kind == "quiz":
+        mine = {str(a).strip().lower() for a in (card.get("agenda_items") or [])}
+        nxt = next((c for c in (cards[here + 1:] if here is not None else []) if c.get("card_type") in ("concept", "problem", "walkthrough")), None)
+        asks_first = bool(nxt) and bool(mine & {str(a).strip().lower() for a in (nxt.get("agenda_items") or [])}) and not any(
+            c.get("card_type") in ("concept", "problem", "walkthrough") and mine & {str(a).strip().lower() for a in (c.get("agenda_items") or [])} for c in (cards[:here] if here is not None else []))
+        if asks_first:
+            return f"Asks one short question before the topic is taught, so the class thinks first: {subject}. The next card gives the answer."
+        return f"Checks what was just taught with one short question: {subject}. It has answer options and a reason for each wrong one."
+    if kind == "faq":
+        return f"Answers the doubts learners usually have: {subject}."
+    if kind == "recap":
+        return f"Pulls the whole class together and closes it: {subject}."
+    doing = {"concept": "Explains the idea in plain words", "problem": "Sets up a problem and works to its solution",
+             "walkthrough": "Works through a worked example step by step on small numbers"}.get(kind, "Teaches this part of the class")
+    extras = []
+    if card.get("has_code"):
+        extras.append("code")
+    vis = [v for v in ((outline or {}).get("visual_cards") or []) if v.get("parent_card_id") == card.get("card_id")]
+    for v in vis[:2]:
+        extras.append(f"{_VISUAL_WORD.get(str(v.get('kind') or '').lower(), 'a visual')} ({_clip(v.get('title'), 40)})")
+    text = f"{doing}: {subject}."
+    if note:
+        text += f" Plan: {note.rstrip('. ')}."
+    if extras:
+        text += " Includes " + " and ".join(extras) + "."
+    level = _LEVEL_WORDS.get(str(card.get("level") or "").lower())
+    return text + (" " + level if level else "")
+
+
+def outline_descriptions(outline: Any) -> List[str]:
+    """The description of every card of the outline, in card order (see describe_card)."""
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return []
+    return [describe_card(c, outline) for c in _cards_in_order(outline)]
+
+
 def outline_digest(outline: Any) -> str:
     """The current outline in a few lines, so a ReThink can change what was asked and keep the rest."""
     if not isinstance(outline, dict):
@@ -118,6 +229,16 @@ def outline_digest(outline: Any) -> str:
             lines.append(f"{n}. [{c.get('card_type')}] {c.get('title')} ({round((c.get('duration_sec') or 0) / 60.0, 1)} min)"
                          + (f" - serves: {'; '.join(str(a)[:60] for a in (c.get('agenda_items') or [])[:3])}" if c.get("agenda_items") else ""))
     return "\n".join(lines)[:3500] or "(empty)"
+
+
+DSA_OUTLINE_ADDENDUM = """\
+DSA CLASS RULES. These replace any rule above that says otherwise.
+- NO running example, analogy or story carried through the cards. Set "running_example" to "". Card titles name the DSA idea (for example "Count factors by checking up to the square root"), never a story about seats, chats or restaurants.
+- A quiz comes AFTER the cards that teach its topic and checks it. This replaces rule 7 (QUIZ FIRST).
+- Each agenda item is taught in ONE concept, problem or walkthrough card. Do not list one item on several teaching cards; a quiz, the FAQ or the recap may refer back to it.
+- Plan no instructor-note card and no second welcome card: the opening cards are added by the system.
+- Teach each idea directly: the problem, a worked dry run on small numbers, then the rule.
+"""
 
 
 def rethink_addendum(feedback: Optional[str], current_outline: Any = None, earlier: Optional[List[str]] = None) -> str:
@@ -168,7 +289,8 @@ def generate_outline(
     earlier_feedback: Optional[List[str]] = None,
     level: str = "intermediate",
     track: Optional[str] = None,
-    script_id: Optional[int] = None
+    script_id: Optional[int] = None,
+    profile: str = ""
 ) -> Dict[str, Any]:
     """
     Generates a structured outline grouped into sections.
@@ -243,6 +365,9 @@ def generate_outline(
         if n_anim:
             task_prompt += (f"\n\nANIMATIONS: this is a beginner track, so at least {n_anim} of the visual cards must be kind \"animation\" "
                             "(a step-by-step change over time that a learner watches), for example a query running or a request travelling.")
+
+        if profile == "dsa":
+            task_prompt += "\n\n" + DSA_OUTLINE_ADDENDUM
 
         # Append ReThink or Edit addendum if applicable
         if rethink_feedback or rethink:
@@ -409,7 +534,7 @@ def normalize_visual_cards(outline: Dict[str, Any]) -> Dict[str, Any]:
     cards = {c.get("card_id"): c for s in outline.get("sections", []) for c in s.get("cards", [])}
     for c in cards.values():             # a made-up card type (for example "closing") becomes a concept card
         c["card_type"] = str(c.get("card_type") or "concept").lower().replace(" ", "_")
-        if c["card_type"] not in CARD_TYPES:
+        if c["card_type"] not in CARD_TYPES and c["card_type"] not in SME_SECTION_TYPES:
             c["card_type"] = "concept"
     raw = outline.get("visual_cards")
     visuals, seen = [], set()
@@ -478,8 +603,14 @@ def merge_opening_cards(outline: Dict[str, Any], target_minutes: int, program_op
     cards = [c for s_ in sections for c in s_.get("cards", [])]
     idx = cards.index(first)
     rest = cards[idx + 1: idx + 3]
-    welcome = next((c for c in rest if c.get("card_type") == "welcome"), None)
-    agenda = next((c for c in rest if c.get("card_type") == "agenda"), None)
+    later = cards[idx + 1:]
+    welcome = next((c for c in later if c.get("card_type") == "welcome"), None)         # the Outliner may have put its welcome or agenda anywhere: the first of each is the class's
+    agenda = next((c for c in later if c.get("card_type") == "agenda"), None)
+    if welcome is not None:
+        for s_ in sections:                                   # the welcome comes straight after the note, never after a teaching card
+            if welcome in s_.get("cards", []):
+                s_["cards"].remove(welcome)
+        put_after(first, welcome)
     new_module = first_of_module and not program_opening            # the first class of a module that is not the track's first: nothing of this module came before it
     follow_up = bool(earlier_class) and not program_opening           # the learners already took a lower-level version of this class
     welcome_title = "Welcome & Introductions" if program_opening else "Welcome back" if follow_up else "Welcome back: A New Module Begins" if new_module else "Welcome back"
@@ -515,6 +646,16 @@ def merge_opening_cards(outline: Dict[str, Any], target_minutes: int, program_op
                 s_["cards"].remove(first)
         welcome["duration_sec"] = min(float(welcome.get("duration_sec") or 120), 120.0)       # a welcome back that only welcomes and moves on takes about two minutes: the note's minute goes to the teaching cards
         welcome["teaching_shape_note"] = welcome["teaching_shape_note"] + " The instructor does not introduce themself in this class."
+    extra = [c for c in _cards_in_order(outline) if c is not first and c is not welcome and c is not agenda and not is_break_card(c) and (
+             c.get("card_type") == "welcome"                                                               # a second welcome card of any wording
+             or (c.get("card_type") in ("instructor_note", "custom", "announcement") and re.search(r"welcome|introduc|hello|greet", c.get("title") or "", re.I))
+             or (c.get("card_type") in ("concept", "faq") and not c.get("agenda_items") and re.search(r"welcome|hello|greet", c.get("title") or "", re.I)))]
+    for c in extra:                                           # the Outliner drafted a second welcome of its own; the class has one welcome card, so it goes
+        for s_ in sections:
+            if c in s_.get("cards", []):
+                s_["cards"].remove(c)
+    if extra:
+        outline.setdefault("auto_adjustments", []).append("Took out a second welcome note: the class opens with one welcome card.")
     adj = outline.setdefault("auto_adjustments", [])
     note = ("The class opens with the spoken Welcome & Introductions card (the instructor introduces themself there, once), then a card with only the agenda." if program_opening and not drop_note
             else "The class opens with the instructor note (Instructor Introduction), the spoken Welcome & Introductions card, then a card with only the agenda.")
@@ -586,6 +727,7 @@ _ORIENT_WORDS = re.compile(r"\b(welcome|agenda|career|careers|expectation|expect
 _LOGISTICS_WORDS = re.compile(r"\b(psp|attendance|contests?|faqs?|dashboard|chat norms|session flow|assignments?\b.*\bnotes|how this program works)\b", re.I)
 
 
+_QUIZ_AFTER = [False]             # set while a DSA class is shaped: a quiz checks what was just taught (it comes after its topic) instead of asking first
 _LOGISTICS_OFF = [False]          # set while a class that is itself about contests or program topics is shaped: its cards are the class, not logistics around it
 
 
@@ -642,6 +784,71 @@ def plan_code(outline: Dict[str, Any], code_ratio: Optional[int]) -> Dict[str, A
     return outline
 
 
+def quiz_after_topic(outline: Dict[str, Any], agendas: Optional[List[str]] = None) -> Dict[str, Any]:
+    """A DSA class teaches first and then checks: each quiz card sits right after the last concept, problem or walkthrough card of its own topic, wherever it was.
+    The same sizes and times as quiz_before_topic; only call it when no card of the script is written yet."""
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return outline
+    sizes = [len(s_.get("cards", [])) for s_ in outline["sections"]]
+    cards = _cards_in_order(outline)
+    teaching_types = ("concept", "problem", "walkthrough")
+    real = {str(a).strip().lower() for a in (agendas or []) if str(a).strip()}
+    items = lambda c: ({str(a).strip().lower() for a in (c.get("agenda_items") or []) if str(a).strip()} & real) if real else {str(a).strip().lower() for a in (c.get("agenda_items") or []) if str(a).strip()}
+    for quiz in [c for c in cards if c.get("card_type") == "quiz"]:
+        mine = items(quiz)
+        if not mine:
+            continue
+        here = next(k for k, c in enumerate(cards) if c is quiz)
+        last = max((k for k, c in enumerate(cards) if c.get("card_type") in teaching_types and mine & items(c)), default=None)
+        if last is None or last == here - 1:
+            continue
+        cards.pop(here)
+        cards.insert(last if last > here else last + 1, quiz)
+    n = 0
+    for s_, size in zip(outline["sections"], sizes):
+        s_["cards"] = cards[n:n + size]
+        n += size
+    return outline
+
+
+_PREFIX = re.compile(r"^\s*(predict|quiz|check|bridge|recall|test yourself)\s*:\s*", re.I)
+
+
+def fix_foreshadowing_quizzes(outline: Dict[str, Any]) -> Dict[str, Any]:
+    """A DSA quiz checks what was just taught. The model sometimes plans a "Bridge:" quiz that looks ahead (it asks about the NEXT topic, which no card has taught yet) and
+    files it under the topic before. Such a quiz is handed to the topic it really asks about, and quiz_after_topic then places it after that topic's teaching. When that
+    topic already has a quiz of its own, the look-ahead quiz is dropped, because two quizzes on one topic are the same question asked twice. Only call it before cards are written."""
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return outline
+    teaching = ("concept", "problem", "walkthrough")
+    cards = _cards_in_order(outline)
+    dropped = []
+    for k, q in enumerate(list(cards)):
+        if q.get("card_type") != "quiz" or not re.match(r"^\s*bridge\s*:", q.get("title") or "", re.I):
+            continue
+        nxt = next((c for c in cards[k + 1:] if c.get("card_type") in teaching), None)
+        if nxt is None or not nxt.get("agenda_items"):
+            continue
+        own = {str(a).strip().lower() for a in (nxt.get("agenda_items") or [])}
+        mine = {str(a).strip().lower() for a in (q.get("agenda_items") or [])}
+        if mine & own:
+            continue                                                 # it already belongs to the topic that follows
+        has_quiz = any(c is not q and c.get("card_type") == "quiz" and own & {str(a).strip().lower() for a in (c.get("agenda_items") or [])} for c in cards)
+        if has_quiz:
+            for s_ in outline["sections"]:
+                if q in s_.get("cards", []):
+                    s_["cards"].remove(q)
+            dropped.append(q.get("title") or "")
+            cards = _cards_in_order(outline)
+        else:
+            q["agenda_items"] = list(nxt.get("agenda_items") or [])
+    if dropped:
+        outline.setdefault("auto_adjustments", []).append("Removed a quiz that asked about a topic taught after it (that topic has its own quiz): " + "; ".join(dropped) + ".")
+        total = sum(int(c.get("duration_sec") or 0) for c in cards)
+        outline["total_duration_sec"] = total
+    return outline
+
+
 def quiz_before_topic(outline: Dict[str, Any], agendas: Optional[List[str]] = None) -> Dict[str, Any]:
     """A quiz asks first and the teaching answers it. Each quiz card sits just before the first concept, problem or walkthrough card of its own topic, wherever it was
     (after the teaching, or stacked with other quizzes at the start). The topic is told by the agenda items, not by an outcome that nearly every card serves:
@@ -678,6 +885,34 @@ def quiz_before_topic(outline: Dict[str, Any], agendas: Optional[List[str]] = No
     for s_, size in zip(outline["sections"], sizes):
         s_["cards"] = cards[n:n + size]
         n += size
+    return outline
+
+
+def one_card_per_agenda_item(outline: Dict[str, Any], agendas: Optional[List[str]]) -> Dict[str, Any]:
+    """An agenda item is taught in ONE concept, problem or walkthrough card. The Outliner often lists the same item on several of them, so the card writers each
+    teach it again. The item stays on the card whose title is closest to it (the earliest on a tie) and is taken off the other teaching cards, which keep what is
+    left; a card that would be left with nothing keeps it. Quizzes, the FAQ and the recap may still name it. No model call. Safe to run twice."""
+    from agents.rule_checker import words
+    real = [str(a).strip() for a in (agendas or []) if str(a).strip()]
+    if not real or not isinstance(outline, dict) or not outline.get("sections"):
+        return outline
+    teaching = [c for c in _cards_in_order(outline) if c.get("card_type") in ("concept", "problem", "walkthrough")]
+    moved = 0
+    for item in real:
+        holders = [c for c in teaching if item in [str(a).strip() for a in (c.get("agenda_items") or [])]]
+        if len(holders) < 2:
+            continue
+        need = words(item)
+        best = max(holders, key=lambda c: (len(need & words(c.get("title") or "")), -holders.index(c)))
+        for c in holders:
+            if c is best:
+                continue
+            left = [a for a in (c.get("agenda_items") or []) if str(a).strip() != item]
+            if left:
+                c["agenda_items"] = left
+                moved += 1
+    if moved:
+        outline.setdefault("auto_adjustments", []).append("Each agenda item is now taught in one card; the other cards that listed it no longer teach it again.")
     return outline
 
 
@@ -746,17 +981,32 @@ def ensure_topic_quizzes(outline: Dict[str, Any], agendas: Optional[List[str]], 
         while f"QZ{n}" in ids:
             n += 1
         short = item if len(item) <= 60 else item[:57].rstrip() + "..."
-        quiz = {"card_id": f"QZ{n}", "card_type": "quiz", "title": f"Predict: {short}", "duration_sec": 150, "agenda_items": [item], "outcomes": [],
-                "teaching_shape_note": "Ask first: one short predict question about this topic, with tempting wrong options. The cards right after it answer it, so do not explain the answer here."}
+        quiz = {"card_id": f"QZ{n}", "card_type": "quiz", "title": (f"Check: {short}" if _QUIZ_AFTER[0] else f"Predict: {short}"), "duration_sec": 150, "agenda_items": [item], "outcomes": [],
+                "teaching_shape_note": ("Check what was just taught: one short question about this topic, with tempting wrong options. The cards before it taught the answer."
+                                        if _QUIZ_AFTER[0] else
+                                        "Ask first: one short predict question about this topic, with tempting wrong options. The cards right after it answer it, so do not explain the answer here.")}
+        anchor = serving[-1] if _QUIZ_AFTER[0] else first
         for sec in outline["sections"]:
-            if first in sec.get("cards", []):
-                sec["cards"].insert(sec["cards"].index(first), quiz)
+            if anchor in sec.get("cards", []):
+                sec["cards"].insert(sec["cards"].index(anchor) + (1 if _QUIZ_AFTER[0] else 0), quiz)
                 break
         added.append(short)
     if added:
-        outline.setdefault("auto_adjustments", []).append("Added a short quiz before: " + "; ".join(added) + " (the instructor asks first, then teaches each topic).")
+        outline.setdefault("auto_adjustments", []).append(("Added a short quiz after: " + "; ".join(added) + " (each topic is taught, then checked)." if _QUIZ_AFTER[0] else
+                                                         "Added a short quiz before: " + "; ".join(added) + " (the instructor asks first, then teaches each topic)."))
         outline = _normalize_outline_duration(outline, target_minutes)
     return outline
+
+
+_KIND_WORDS = re.compile(r"^(walkthrough|concept|problem|code along|worked example|recap|quiz|faq)$", re.I)
+
+
+def _card_subject(title: str) -> str:
+    """What a card is about: "Walkthrough: Which seat-counting method is faster" is about "Which seat-counting method is faster", not "Walkthrough"."""
+    parts = re.split(r":\s+", title or "", maxsplit=1)
+    if len(parts) == 2 and _KIND_WORDS.match(parts[0].strip()):
+        return parts[1].strip().rstrip("?!. ") or _short_topic(title)
+    return _short_topic(title)
 
 
 def _short_topic(title: str) -> str:
@@ -823,12 +1073,15 @@ def fit_outline_to_rules(outline: Dict[str, Any], target_minutes: int, agendas: 
     for k, q in enumerate(cards):
         if q.get("card_type") != "quiz":
             continue
-        asked = re.sub(r"^\s*(predict|quiz)\s*:\s*", "", q.get("title") or "", flags=re.I).strip()
+        asked = (_PREFIX if _QUIZ_AFTER[0] else re.compile(r"^\s*(predict|quiz)\s*:\s*", re.I)).sub("", q.get("title") or "").strip()
         if asked and any(words(asked) and len(words(asked) & words(a)) / len(words(asked)) >= 0.8 for a in (agendas or [])):
             nxt = next((c for c in cards[k + 1:] if c.get("card_type") in ("concept", "problem", "walkthrough")), None)
-            topic = _short_topic(nxt.get("title")) if nxt else " ".join(asked.split()[:5])
+            ref = (_QUIZ_AFTER[0] and next((c for c in reversed(cards[:k]) if c.get("card_type") in ("concept", "problem", "walkthrough")), None)) or nxt
+            topic = _card_subject(ref.get("title")) if ref else " ".join(asked.split()[:5])
             topic = re.sub(r"^(?:what|why|how)\s+(?:is|are|do|does)\s+", "", topic.strip().rstrip("?!. "), flags=re.I) or topic   # "What Is Logic?" asks about "Logic", with no second question mark
-            q["title"] = f"Predict: What Do You Already Know About {topic}?"[:120]
+            q["title"] = (f"Check: {topic}" if _QUIZ_AFTER[0] else f"Predict: What Do You Already Know About {topic}?")[:120]
+        elif _QUIZ_AFTER[0] and asked:
+            q["title"] = ("Check: " + asked)[:120]                  # one prefix for every DSA quiz, whatever the model wrote (Quiz, Predict, Bridge)
     # 4. minutes: caps first, then the total
     quizzes = [c for c in cards if c.get("card_type") == "quiz"]
     step = 6
@@ -888,7 +1141,12 @@ def finalize_plan(outline: Dict[str, Any], beginner_pct: Optional[int], code_rat
     if not isinstance(outline, dict) or not outline.get("sections"):
         return outline
     if reorder:
-        quiz_before_topic(outline, agendas)
+        if _QUIZ_AFTER[0]:
+            before = len(_cards_in_order(outline))
+            fix_foreshadowing_quizzes(outline)
+            if target_minutes and len(_cards_in_order(outline)) < before:
+                _normalize_outline_duration(outline, int(target_minutes))        # a dropped quiz frees its minutes: they go back to the cards that stay
+        (quiz_after_topic if _QUIZ_AFTER[0] else quiz_before_topic)(outline, agendas)
     if target_minutes:
         fit_outline_to_rules(outline, int(target_minutes), agendas, kit_topics)
     plan_levels(outline, beginner_pct)
@@ -926,7 +1184,7 @@ def apply_flat_edits(outline: Dict[str, Any], edits: List[Dict[str, Any]]) -> Di
         phase = str(e.get("pedagogical_phase") or "")
         if phase and phase.lower().replace(" ", "_") != str(card.get("card_type") or "").lower():
             norm = phase.lower().replace(" ", "_")
-            card["card_type"] = norm if norm in CARD_TYPES else _phase_to_card_type(phase)
+            card["card_type"] = norm if (norm in CARD_TYPES or norm in SME_SECTION_TYPES) else _phase_to_card_type(phase)
         concept = (e.get("key_concept") or "").strip()
         if concept and concept != _displayed_concept(card):
             card["teaching_shape_note"] = concept[:600]
@@ -1208,16 +1466,20 @@ def ensure_kit_card(outline: Dict[str, Any], kit_topics: Optional[List[str]], ta
 
 def shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_minutes: int, *, program_opening: bool, drop_note: bool, first_of_module: bool,
                   previous_module: Optional[str], earlier_class: Optional[str], beginner_pct: Optional[int], code_ratio: Optional[int],
-                  kit_topics: Optional[List[str]], min_animations: int, class_title: Optional[str] = None, outcomes: Optional[str] = None) -> Dict[str, Any]:
-    """See _shape_outline. A class that is itself about contests is shaped without the program-logistics rules."""
-    was = _LOGISTICS_OFF[0]
+                  kit_topics: Optional[List[str]], min_animations: int, class_title: Optional[str] = None, outcomes: Optional[str] = None, profile: str = "") -> Dict[str, Any]:
+    """See _shape_outline. A class that is itself about contests is shaped without the program-logistics rules. A DSA class (`profile` "dsa") has no running story,
+    and its quizzes come after the topic they check."""
+    was, was_quiz = _LOGISTICS_OFF[0], _QUIZ_AFTER[0]
     _LOGISTICS_OFF[0] = class_is_about_logistics(class_title)
+    _QUIZ_AFTER[0] = profile == "dsa"
+    if profile == "dsa" and isinstance(outline, dict):
+        outline["running_example"] = None                      # a DSA class is taught on the problem's own numbers and code, not one story carried through every card
     try:
         shaped = _shape_outline(outline, agendas, target_minutes, program_opening=program_opening, drop_note=drop_note, first_of_module=first_of_module, previous_module=previous_module,
                                 earlier_class=earlier_class, beginner_pct=beginner_pct, code_ratio=code_ratio, kit_topics=kit_topics, min_animations=min_animations)
         return map_outcomes(shaped, outcomes)
     finally:
-        _LOGISTICS_OFF[0] = was
+        _LOGISTICS_OFF[0], _QUIZ_AFTER[0] = was, was_quiz
 
 
 def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_minutes: int, *, program_opening: bool, drop_note: bool, first_of_module: bool,
@@ -1239,6 +1501,7 @@ def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target
     outline = ensure_topic_quizzes(outline, agendas, target_minutes, max_cards=room)
     outline = enforce_card_count(outline, target_minutes, agendas)
     outline = ensure_agenda_taught(outline, agendas, target_minutes)             # a merge must never leave an agenda item without its own teaching card
+    outline = one_card_per_agenda_item(outline, agendas)
     outline = split_for_levels(outline, agendas, beginner_pct, target_minutes)
     outline = align_visuals(outline)
     outline = ensure_min_visuals(outline)
@@ -1256,13 +1519,19 @@ def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target
     return outline
 
 
-ADDABLE_CARD_TYPES = ("concept", "problem", "walkthrough", "quiz")
+NOTE_LIKE_TYPES = ("announcement", "instructor_note", "custom")      # sections the SME adds that are not agenda topics: an announcement, a note for the instructor, any other section
+ADDABLE_CARD_TYPES = ("concept", "problem", "walkthrough", "quiz") + NOTE_LIKE_TYPES
 _OPENING_TYPES = ("instructor_note", "welcome", "agenda", "faq")
 
 
-def card_is_protected(card: Dict[str, Any]) -> bool:
-    """The opening cards and the recap are the class's frame: the SME edits them but cannot delete them. A break can be deleted."""
-    return card.get("card_type") in ("instructor_note", "welcome", "agenda", "recap") and not is_break_card(card)
+def card_is_protected(card: Dict[str, Any], cards_before: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """The opening cards and the recap are the class's frame: the SME edits them but cannot delete them. A break can be deleted. An instructor note is part of the frame
+    only while it opens the class (no welcome or agenda card before it); a note the SME added later in the class is theirs to delete."""
+    if is_break_card(card):
+        return False
+    if card.get("card_type") == "instructor_note" and cards_before is not None:
+        return not any(c.get("card_type") in ("welcome", "agenda") for c in cards_before)
+    return card.get("card_type") in ("instructor_note", "welcome", "agenda", "recap")
 
 
 def first_free_position(cards: List[Dict[str, Any]]) -> int:
@@ -1286,7 +1555,7 @@ def add_card(outline: Dict[str, Any], after_index: int, title: str, card_type: s
     if len(title) > 140:
         raise ValueError("Keep the title under 140 characters.")
     if card_type not in ADDABLE_CARD_TYPES:
-        raise ValueError("A new card can be a concept, problem, walkthrough or quiz.")
+        raise ValueError("A new card can be a concept, problem, walkthrough, quiz, announcement, instructor note or custom section.")
     lo = first_free_position(cards)
     hi = len(cards) - (1 if cards and cards[-1].get("card_type") == "recap" else 0)
     if not lo <= int(after_index) <= hi:
@@ -1296,11 +1565,12 @@ def add_card(outline: Dict[str, Any], after_index: int, title: str, card_type: s
     n = 1
     while f"U{n}" in ids:
         n += 1
-    rng = LIMITS["quiz_card_minutes"] if card_type == "quiz" else LIMITS["teaching_card_minutes"]
+    rng = LIMITS["quiz_card_minutes"] if card_type == "quiz" else LIMITS["note_card_minutes"] if card_type in NOTE_LIKE_TYPES else LIMITS["teaching_card_minutes"]
     secs = int(round(max(rng[0], min(rng[1], float(minutes or rng[0]))) * 60))
     neighbour = next((c for c in (anchor, *cards) if c.get("level")), {})
     card = {"card_id": f"U{n}", "card_type": card_type, "title": title, "duration_sec": secs, "agenda_items": [agenda_item] if agenda_item else [], "outcomes": [],
-            "teaching_shape_note": f"Added by the SME: {title}. Teach exactly this, in the class's plain style.", "has_code": False, "added_by_sme": True}
+            "teaching_shape_note": (f"Added by the SME: {title}. A section of the SME's own, not an agenda topic: say only what the SME gives for it." if card_type in NOTE_LIKE_TYPES
+                                    else f"Added by the SME: {title}. Teach exactly this, in the class's plain style."), "has_code": False, "added_by_sme": True}
     if neighbour.get("level"):
         card["level"] = neighbour["level"]
     for sec in outline["sections"]:
@@ -1318,7 +1588,7 @@ def delete_card(outline: Dict[str, Any], card_index: int) -> Dict[str, Any]:
     if not 1 <= int(card_index) <= len(cards):
         raise ValueError("That card is not in the outline.")
     gone = cards[int(card_index) - 1]
-    if card_is_protected(gone):
+    if card_is_protected(gone, cards[:int(card_index) - 1]):
         raise ValueError("The opening cards and the recap stay in every class. Edit this card instead.")
     for sec in outline["sections"]:
         if gone in sec.get("cards", []):

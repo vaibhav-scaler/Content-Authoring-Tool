@@ -54,6 +54,7 @@ LIMITS = {
 
 TEACHING_CARD_TYPES = ("concept", "problem", "walkthrough", "faq", "recap")
 CARD_TYPES = ("instructor_note", "welcome", "agenda", "concept", "problem", "walkthrough", "quiz", "faq", "recap")
+SME_SECTION_TYPES = ("announcement", "custom")      # sections the SME adds themselves (with instructor_note): never made by the Outliner, so not in CARD_TYPES or the writer's card format
 CALLOUTS = ("Key", "Mistake", "Remember", "Real-world", "Predict")
 
 Rule = namedtuple("Rule", "id group check text")
@@ -61,7 +62,7 @@ Rule = namedtuple("Rule", "id group check text")
 
 # A DSA class (arrays, complexity, recursion and the like) is taught with a worked dry run, a drawing and questions to the class, so its
 # cards hold far fewer spoken words than the same minutes of a concept class: the reference DSA scripts run 25 to 150 spoken words per card.
-DSA_LIMITS = {"words_per_minute": 18, "length_tolerance": (0.3, 1.2), "most_words": 130, "target_words": 110, "least_words": 40}
+DSA_LIMITS = {"words_per_minute": 16, "length_tolerance": (0.3, 1.2), "most_words": 180, "target_words": 110, "least_words": 30}
 
 _DSA_TEXT = re.compile(r"\b(dsa|data structures?|algorithms?|big[- ]?o|time complexity|space complexity|linked lists?|binary search|recursion|backtracking|"
                        r"dynamic programming|two[- ]pointers?|sliding window)\b", re.I)

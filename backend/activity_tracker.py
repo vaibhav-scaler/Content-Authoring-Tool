@@ -28,6 +28,8 @@ ROUTES = [
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/repair$", "Outline Updated", "Fixed the outline checks for '{name}' by rule", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/cards$", "Outline Updated", "Added a card to the outline of '{name}'", "script", None),
     ("DELETE", r"^/api/scripts/(?P<id>\d+)/outline/cards/\d+$", "Outline Updated", "Deleted a card from the outline of '{name}'", "script", None),
+    ("DELETE", r"^/api/scripts/(?P<id>\d+)/cards/\d+$", "Card Deleted", "Deleted a written card from '{name}'", "script", None),
+    ("POST", r"^/api/scripts/(?P<id>\d+)/cards$", "Card Added", "Added a section of their own to '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/undo$", "Card Updated", "Undid the last change to a card in '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/redo$", "Card Updated", "Redid a change to a card in '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/card-assist$", "Outline Card Assist", "Asked the AI about an outline card in '{name}'", "script", None),

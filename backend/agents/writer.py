@@ -8,6 +8,7 @@ Uses Claude Sonnet for LLM-backed card generation.
 
 import os
 import json
+import re
 from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
 
@@ -93,7 +94,7 @@ its card_type.
   or "our booking app", never "the BookMyShow hall": the company is not a place.
 - A company or product is the setting, never the actor: write "a BookMyShow-style app checks the seats", not "BookMyShow is searching". Say once that the example is
   a simplified model when a real system would work differently.
-- Use the running example with identical names. Introduce no new running example. When the running example carries SHARED DATA, every example, code block, trace table
+- Use the running example with identical names where it fits. Introduce no new one. When the running example carries SHARED DATA, every example, code block, trace table
   and question uses exactly those names, rows and values: never invent other people, rows or numbers, and never change one.
 - Never write generator or production wording in the spoken text: no "option index", "zero-based", "quiz JSON", "Visual V01", "UNVERIFIED" or notes about how the script was made. The instructor reads only what is meant to be said.
 - Keep every term one thing all the way through. Define a term once, in the card that introduces it.
@@ -324,12 +325,41 @@ def dsa_style_note(budget: tuple) -> str:
     return f"""
 DSA CLASS STYLE. This replaces the LENGTH rule and every rule that asks for an example, a running example or extra teaching to fill the time.
 - Short card: write about {target} spoken words and never more than {most}. The minutes of a DSA card are spent tracing, drawing and asking the class, not talking. Do not pad to fill them.
-- Teach it directly: the problem or the definition, then a dry run on small numbers (a trace table or a short code block), then the rule in one sentence. Short sentences, no long build-up.
+- Teach it directly: the problem or the definition, then a dry run on small numbers, then the rule in one sentence. Short sentences, no long build-up. Show the working in a trace table or a code block, not in sentences about it (a table or code block is not counted in the words). One idea and one worked example for the card; leave the rest out.
 - Give an example only when the idea cannot be understood without it. Never add one to fill space. One real-world hook is allowed on the first teaching card only; after that use the problem's own numbers and code, not the running story.
 - Ask the class instead of explaining everything: pose the question ("What do you get for N = 12?"), pause, then answer in one line.
 - Pseudocode first. Keep code short and show the output only when the card needs it.
+- Simple English: short sentences (about 15 words, none over 25), everyday words, one idea per sentence, no idioms. Explain in the fewest words that stay clear.
 - A quiz lead-in is one or two sentences and never gives the answer.
 """
+
+
+def shorten_card(text: str, max_words: int, script_id: Optional[int] = None) -> str:
+    """A DSA card the writer made well over its word limit is shortened once, so the SME does not get long explanations. The model overshoots the number it is told, so this is done
+    after the writing: code blocks, tables, [[markers]] and the structure stay; repeated explanation goes. The shortened text is used only when it kept every marker and code block and
+    is really shorter; otherwise the original stays. A failed call leaves the card as it was."""
+    from agents.rule_checker import spoken_words
+    before = spoken_words(text)
+    if not text or before <= max_words * 1.15:
+        return text
+    prompt = (f"Shorten this lecture card to at most {max_words} spoken words. It now has {before}.\n"
+              "Rules:\n"
+              "- Keep every [[marker]], every code block and every table exactly as they are. Keep the headings, the callouts and the pause cues.\n"
+              "- Keep every fact and every number. Cut repeated explanation, long build-up, and sentences that only describe what a table or code block already shows.\n"
+              "- Simple English: short sentences (about 15 words), everyday words, one idea per sentence. No em dashes.\n"
+              "- Return ONLY the shortened card text, with no title and no wrapper.\n\n"
+              f"CARD:\n{text}")
+    try:
+        from agents.llm import call_llm_chat
+        out = call_llm_chat(messages=[{"role": "user", "content": prompt}], max_tokens=2000, temperature=0.2, agent="writer_inline", script_id=script_id)
+    except Exception as e:
+        print(f"Card not shortened ({str(e)[:100]})")
+        return text
+    out = re.sub(r"^```(?:markdown)?\n|\n```$", "", (out or "").strip()).strip()
+    markers = lambda t: sorted(re.findall(r"\[\[[^\]]*\]\]", t))
+    if not out or markers(out) != markers(text) or out.count("```") != text.count("```") or spoken_words(out) >= before:
+        return text
+    return out
 
 
 def card_max_tokens(card_spec: Dict[str, Any]) -> int:

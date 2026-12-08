@@ -333,10 +333,10 @@ def check_script(
                                     quote=spoken_text(body)[:100]))
 
         # ---- S8 the spoken words fit the card's time (a note card is a cue, not a speech)
-        if kind != "instructor_note" and dur > 0:
+        if kind not in ("instructor_note", "announcement", "custom") and dur > 0:
             words_in_card = spoken_words(body)
             target, most = word_budget(dur, profile)
-            if words_in_card > most:
+            if words_in_card > most and not (profile == "dsa" and kind == "quiz"):          # a quiz lead-in carries its pause and its answer, so its length is not a problem
                 out.append(_finding(cid, "S8", "major", f"The card has {words_in_card} spoken words; a {dur:g} minute card holds about {target} (at most {most}).",
                                     f"Cut it to about {target} words by removing repeats, recaps and extra examples. Keep every agenda item and outcome the card serves, "
                                     f"and keep the quiz, code and callouts that teach them."))
@@ -436,7 +436,7 @@ def check_script(
     if quizzes_ok < LIMITS["min_quizzes"]:
         out.append(_finding("all", "E2", "major", f"Only {quizzes_ok} complete quizzes; at least {LIMITS['min_quizzes']} are required.",
                             "Add a quiz card with tempting distractors, each explained."))
-    if predicts < LIMITS["min_predict_moments"]:
+    if predicts < LIMITS["min_predict_moments"] and profile != "dsa":          # a DSA class checks after it teaches, so it has no predict-before-reveal quizzes
         out.append(_finding("all", "E1", "major", f"Only {predicts} predict-before-reveal moments; at least {LIMITS['min_predict_moments']} are required.",
                             "Add a Predict callout and a 'Reveal:' line in teaching cards."))
     if diagrams < LIMITS["min_diagrams"]:
@@ -501,7 +501,7 @@ def check_script(
                 if str(item).strip().lower() in real_agenda and not covered(real_agenda[str(item).strip().lower()], own, threshold=0.34):
                     out.append(_finding(c.get("card_index"), "S5", "minor", f'This card is planned to teach "{real_agenda[str(item).strip().lower()][:80]}" but its text never gets to it.',
                                         "Teach that agenda item in this card, with an example, or move it to a card that does."))
-    out.extend(check_script_craft(cards, None if language_agnostic else running_example))
+    out.extend(check_script_craft(cards, None if (language_agnostic or profile == "dsa") else running_example))
     out.extend(check_cited_lines(cards))
     out.extend(check_company_as_place(cards))
     out.extend(check_repetition(cards))

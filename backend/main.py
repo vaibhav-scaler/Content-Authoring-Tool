@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, or_, func
 
 from database import Base, sync_engine, SyncSessionLocal
-from models import Program, Track, Module, Class, Script, ScriptCard, ReviewAudit, MemoryLedger, VisualAsset, User, UserActivity, ScriptEvent, APIUsageLog
+from models import Program, Track, Module, Class, Script, ScriptCard, ReviewAudit, MemoryLedger, VisualAsset, User, UserActivity, ScriptEvent, APIUsageLog, CardHistory
 import agents.card_history  # noqa: F401  (registers the hook that saves a card's earlier words for Undo)
 from schemas import (
     LoginRequest, QuizEditRequest, QuizRegenerateRequest, CodeTryRequest,
@@ -24,7 +24,7 @@ from schemas import (
     ClassUpdate, ClassCreate, ModuleUpdate,
     ProgramCreate, ProgramUpdate, TrackCreate, TrackUpdate, ModuleCreate,
     UserOut, UserCreate, UserUpdate, ActivityLogCreate, ActivityBatch, UserActivityOut,
-    OutlineCardAssistRequest
+    OutlineCardAssistRequest, ScriptCardAddRequest
 )
 from agents.memory_engine import retrieve_context_memory, save_memory_ledger
 from agents.writer import generate_outline, draft_card_batch
@@ -2428,7 +2428,8 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         additional_resources=_resources_with_feedback(script),
         api_docs=script.api_docs,
         reference_urls=script.reference_urls,
-        track=trk_name
+        track=trk_name,
+        profile=_script_profile(script)
     )
 
     # The outline is checked by code. When it fails on something that matters, ask for a corrected one (up to twice) and keep the
@@ -2446,7 +2447,7 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
                 additional_resources=_resources_with_feedback(script), api_docs=script.api_docs,
                 reference_urls=script.reference_urls, fix_problems=[c["problem"] for c in
                                                                      _outline_checks(script, best) if c.get("level") in ("blocker", "major")],
-                track=trk_name, script_id=script.id)
+                track=trk_name, script_id=script.id, profile=_script_profile(script))
             retry_serious = [c for c in _outline_checks(script, retry) if c.get("level") in ("blocker", "major")]
             if len(retry_serious) < len(best_serious):
                 best, best_serious = retry, retry_serious
@@ -2460,8 +2461,9 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         outline_data = shape_outline(outline_data, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                      drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
                                      beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                     min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2])
+                                     min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
 
+    _write_card_summaries(script, outline_data)
     # Save outline JSON to database (stores sections, cards, and running example)
     script.outline_json = json.dumps(outline_data)
     db.commit()
@@ -2485,7 +2487,7 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
                 "pedagogical_phase": c.get("card_type", "Concept").title(),
                 "key_concept": concept_val,
                 "visual_type": "mermaid" if c.get("visuals_planned") else "none",
-                "level": c.get("level"), "has_code": c.get("has_code")
+                "level": c.get("level"), "has_code": c.get("has_code"), "description": _card_description(outline_data, c)
             })
             card_idx += 1
 
@@ -2731,6 +2733,28 @@ def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     return with_class_segments(cards, timing) if whole_class else timing
 
 
+def _write_card_summaries(script, outline_data) -> None:
+    """Short AI summaries of what each outline card is for (agents/card_summary.py): one small request for the cards that have none or whose plan changed. Best effort."""
+    if not (isinstance(outline_data, dict) and outline_data.get("sections")) or not llm_configured() or os.getenv("EXECUTION_MODE", "hybrid") == "mock":
+        return
+    try:
+        from agents.card_summary import ensure_summaries
+        ensure_summaries(outline_data, lambda prompt: call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1800, temperature=0.2,
+                                                                    agent="card_summary", script_id=script.id))
+    except Exception as err:
+        print(f"Card summaries skipped ({str(err)[:100]})")
+
+
+def _card_description(outline_data, card) -> Optional[str]:
+    """What the card is for and what it will contain, for the outline screen. Never fails the outline: no description is shown if it cannot be made."""
+    try:
+        from agents.outliner import describe_card
+        return describe_card(card, outline_data)
+    except Exception as err:
+        print(f"Card description not made ({str(err)[:100]})")
+        return None
+
+
 def _script_profile(script) -> str:
     """"dsa" when the class is about data structures and algorithms (its title, or its module), whose cards are short; "" otherwise. See shared_context.DSA_LIMITS."""
     from agents.shared_context import profile_of
@@ -2925,7 +2949,7 @@ def repair_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         outline = shape_outline(outline, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                 drop_note=not _program_opening(script), first_of_module=first, previous_module=prev, earlier_class=_earlier_title(script, db),
                                 beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                min_animations=min_animations_for(_track_name(script)), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2])
+                                min_animations=min_animations_for(_track_name(script)), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
         script.outline_json = json.dumps(outline)
         db.commit()
     return get_script_outline(script_id, _actor, db)
@@ -2994,6 +3018,129 @@ def delete_outline_card(script_id: int, card_index: int, _actor: User = Depends(
     return get_script_outline(script_id, _actor, db)
 
 
+@app.post("/api/scripts/{script_id}/cards")
+def add_written_card(script_id: int, payload: ScriptCardAddRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """The SME adds a section of their own to a written script: an announcement, a note for the instructor, or any other section. The SME writes its text; there is no AI call.
+    It goes after the card they pick (never before the agenda card or after the recap), the other cards give up a little time so the class keeps its length, and the plan gets it too."""
+    from agents.outliner import NOTE_LIKE_TYPES, add_card as _outline_add, refresh_plan
+    from agents.shared_context import LIMITS, word_budget
+    script = db.query(Script).filter(Script.id == script_id).first()
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    kind = (payload.card_type or "").strip().lower()
+    title = re.sub(r"\s+", " ", payload.title or "").strip()
+    text = (payload.text or "").strip()
+    if kind not in NOTE_LIKE_TYPES:
+        raise HTTPException(status_code=422, detail="A section can be an announcement, an instructor note or a custom section.")
+    if not title or len(title) > 140:
+        raise HTTPException(status_code=422, detail="Give the section a title of up to 140 characters.")
+    if not text or len(text) > 4000:
+        raise HTTPException(status_code=422, detail="Write what the section says, in up to 4000 characters.")
+    rows = db.query(ScriptCard).filter(ScriptCard.script_id == script_id).order_by(ScriptCard.card_index).all()
+    phase_of = lambda r: str(r.pedagogical_phase or "").lower().replace(" ", "_")
+    lo = 0
+    for r in rows:
+        if phase_of(r) in ("instructor_note", "welcome", "agenda", "faq"):
+            lo += 1
+        else:
+            break
+    hi = len(rows) - (1 if rows and phase_of(rows[-1]) == "recap" else 0)
+    if not lo <= int(payload.after_card_index) <= hi:
+        raise HTTPException(status_code=422, detail="A new section goes after the agenda card and before the recap.")
+    after = int(payload.after_card_index)
+    lo_m, hi_m = LIMITS["note_card_minutes"]
+    mins = round(max(lo_m, min(hi_m, float(payload.minutes or lo_m))), 1)
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned_before = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    in_step = len(planned_before) == len(rows)
+    from agents.card_history import SKIP as _SKIP_HISTORY
+    db.info[_SKIP_HISTORY] = True
+    for r in sorted((r for r in rows if r.card_index > after), key=lambda r: -r.card_index):
+        r.card_index += 1
+    phase = {"announcement": "Announcement", "instructor_note": "Instructor_Note", "custom": "Custom"}[kind]
+    new = ScriptCard(script_id=script_id, card_index=after + 1, title=title, duration_mins=mins, pedagogical_phase=phase, content_script=text,
+                     target_words=word_budget(mins, _script_profile(script))[0], is_approved=False)
+    db.add(new)
+    db.flush()
+    ordered = sorted(rows + [new], key=lambda r: r.card_index)
+    if in_step:
+        pc = _outline_add(outline, after, title, kind, mins)
+        _rebalance_total(outline, int(script.duration_minutes), pinned=[pc])
+        refresh_plan(outline)
+        planned = [c for _sid, c in _outline_card_list(outline)]
+        for r, plan_card in zip(ordered, planned):
+            r.duration_mins = round(float(plan_card.get("duration_sec") or 0) / 60.0, 1)
+            r.target_words = word_budget(r.duration_mins, _script_profile(script))[0]
+        outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
+        script.outline_json = json.dumps(outline)
+    db.flush()
+    db.info.pop(_SKIP_HISTORY, None)
+    _refresh_agenda_card(db, script)
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    return {"status": "ADDED", "card_index": after + 1, "cards": len(ordered), "plan_followed": in_step, "total_minutes": round(sum(float(r.duration_mins or 0) for r in ordered), 1)}
+
+
+@app.delete("/api/scripts/{script_id}/cards/{card_index}")
+def delete_written_card(script_id: int, card_index: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """The SME deletes a card that is already written. No AI call. The card, its pictures and its undo history go; the cards after it move up one number; the plan loses the card too;
+    its minutes go to the other cards so the class keeps its length. The reply names any agenda item left without a card. The opening cards and the recap cannot be deleted."""
+    script = db.query(Script).filter(Script.id == script_id).first()
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    rows = db.query(ScriptCard).filter(ScriptCard.script_id == script_id).order_by(ScriptCard.card_index).all()
+    card = next((r for r in rows if r.card_index == card_index), None)
+    if card is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    from agents.outliner import card_is_protected, delete_card as _outline_delete, refresh_plan
+    kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
+    if card_is_protected({"card_type": kind, "title": card.title}, [{"card_type": str(r.pedagogical_phase or "").lower().replace(" ", "_")} for r in rows if r.card_index < card_index]):
+        raise HTTPException(status_code=422, detail="The opening cards and the recap stay in every class. Edit this card instead.")
+    if len(rows) <= 3:
+        raise HTTPException(status_code=422, detail="A class needs more than three cards, so this card cannot be deleted.")
+    gone_title, gone_id = card.title, card.id
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned_before = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    in_step = len(planned_before) == len(rows)                       # the plan has one card for each written card, so it can follow
+    served = [str(a) for a in (planned_before[card_index - 1].get("agenda_items") or [])] if in_step else []
+    from agents.card_history import SKIP as _SKIP_HISTORY
+    db.info[_SKIP_HISTORY] = True                                    # moving the cards up and giving them minutes is not a change to their words: no Undo entry for it
+    db.query(CardHistory).filter(CardHistory.card_id == gone_id).delete(synchronize_session=False)
+    db.delete(card)                                                  # its pictures go with it
+    db.flush()
+    rest = [r for r in rows if r.id != gone_id]
+    for n, r in enumerate(rest, start=1):
+        r.card_index = n
+    uncovered = []
+    if in_step:
+        _outline_delete(outline, card_index)
+        _rebalance_total(outline, int(script.duration_minutes), pinned=[])
+        refresh_plan(outline)
+        planned = [c for _sid, c in _outline_card_list(outline)]
+        from agents.shared_context import word_budget
+        profile = _script_profile(script)
+        for r, pc in zip(rest, planned):
+            r.duration_mins = round(float(pc.get("duration_sec") or 0) / 60.0, 1)
+            r.target_words = word_budget(r.duration_mins, profile)[0]
+        outline["total_duration_sec"] = sum(int(pc.get("duration_sec") or 0) for pc in planned)
+        script.outline_json = json.dumps(outline)
+        still = " ".join(str(a) for pc in planned for a in (pc.get("agenda_items") or []))
+        uncovered = [a for a in served if a and a not in still]
+    db.flush()
+    db.info.pop(_SKIP_HISTORY, None)
+    _refresh_agenda_card(db, script)                                 # the written agenda card states the new times
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    return {"status": "DELETED", "deleted": gone_title, "cards": len(rest), "plan_followed": in_step, "uncovered_agenda_items": uncovered,
+            "total_minutes": round(sum(float(r.duration_mins or 0) for r in rest), 1)}
+
+
 @app.get("/api/scripts/{script_id}/outline", response_model=OutlineResponse)
 def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False)), db: Session = Depends(get_db)):
     """Retrieves the currently saved card outline for a script."""
@@ -3029,7 +3176,7 @@ def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False
                     "pedagogical_phase": c.get("card_type", "Concept").title(),
                     "key_concept": concept_val,
                     "visual_type": "mermaid" if c.get("visuals_planned") else "none",
-                "level": c.get("level"), "has_code": c.get("has_code")
+                "level": c.get("level"), "has_code": c.get("has_code"), "description": _card_description(outline_data, c)
                 })
                 card_idx += 1
     elif isinstance(outline_data, list):
@@ -3077,6 +3224,7 @@ def _save_flat_edits(script, modified_cards):
         before = copy.deepcopy(current)
         edited = finalize_plan(apply_flat_edits(current, edits), script.content_mix_beginner, script.code_ratio, reorder=not script.cards, agendas=_script_scope(script)[1])
         _rebalance_total(edited, int(script.duration_minutes), pinned=_changed_minutes(before, edited))
+        _write_card_summaries(script, edited)
         script.outline_json = json.dumps(edited)
     else:
         script.outline_json = json.dumps(edits)          # an older flat outline has no structure to keep
@@ -3092,6 +3240,7 @@ def _save_edited_sections(script, sections, normalise_visuals: bool = False):
         from agents.outliner import normalize_visual_cards
         curr = normalize_visual_cards(curr)
     _rebalance_total(curr, int(script.duration_minutes), pinned=_changed_minutes(before, curr))
+    _write_card_summaries(script, curr)
     script.outline_json = json.dumps(curr)
 
 
@@ -3147,6 +3296,12 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
             agendas = json.loads(script.custom_agendas) if script.custom_agendas else (json.loads(cls.agendas) if cls and cls.agendas else [])
         except:
             agendas = [cls.agendas] if cls else []
+        from agents.outliner import agenda_from_instruction
+        agenda_changed = agenda_from_instruction(payload.revision_feedback, agendas, script.id)       # "change the agenda into ...": the agenda is the class scope, so it is changed here, not left to the outliner
+        if agenda_changed:
+            script.custom_agendas = json.dumps(agenda_changed)
+            db.commit()
+            agendas = agenda_changed
         try:
             memory = json.loads(script.previous_script_context) if script.previous_script_context else {}
         except:
@@ -3187,12 +3342,14 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
             additional_resources=_resources_with_feedback(script),
             api_docs=script.api_docs,
             reference_urls=script.reference_urls,
-            rethink_feedback=payload.revision_feedback,
+            rethink_feedback=(("The SME changed the class agenda to exactly the agenda items in the context above. The old outline was planned for a different agenda, so plan the whole outline again "
+                               "for these items and do not keep its cards or titles. Plan cards only for these agenda items.") if agenda_changed else payload.revision_feedback),
             rethink=True,
-            current_outline=_old_outline,
+            current_outline=None if agenda_changed else _old_outline,
             earlier_feedback=(_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None,
             track=trk_name,
-            script_id=script.id
+            script_id=script.id,
+            profile=_script_profile(script)
         )
         if isinstance(outline_data, dict) and outline_data.get("sections"):
             from agents.outliner import shape_outline, min_animations_for
@@ -3200,9 +3357,10 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
             outline_data = shape_outline(outline_data, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                          drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
                                          beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                         min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2])
+                                         min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
             if (payload.revision_feedback or "").strip():             # remembered, so the next ReThink keeps honouring what was already asked
                 outline_data["sme_feedback"] = (((_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None) or [])[-4:] + [payload.revision_feedback.strip()]
+        _write_card_summaries(script, outline_data)
         script.outline_json = json.dumps(outline_data)
         db.commit()
 
@@ -3224,7 +3382,7 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
                     "pedagogical_phase": c.get("card_type", "Concept").title(),
                     "key_concept": concept_val,
                     "visual_type": "mermaid" if c.get("visuals_planned") else "none",
-                "level": c.get("level"), "has_code": c.get("has_code")
+                "level": c.get("level"), "has_code": c.get("has_code"), "description": _card_description(outline_data, c)
                 })
                 card_idx += 1
 
@@ -3301,6 +3459,7 @@ def outline_card_assist(
 
     # Apply inline assist with Claude
     execution_mode = os.getenv("EXECUTION_MODE", "hybrid")
+    local_done = local_why = None
 
     if llm_configured() and execution_mode != "mock":
         try:
@@ -3330,18 +3489,23 @@ RULES:
             target_card.update(updated_card)
             _keep_what_was_not_asked(before_edit, target_card, payload.user_prompt)
         except Exception as e:
-            # Fallback intelligent local editor
-            _apply_local_card_directive(target_card, payload.user_prompt)
+            print(f"Outline chat: the AI did not answer ({str(e)[:100]}); the local editor was used.")
+            local_done = _apply_local_card_directive(target_card, payload.user_prompt)
+            local_why = "The AI did not answer"
     else:
-        _apply_local_card_directive(target_card, payload.user_prompt)
+        local_done = _apply_local_card_directive(target_card, payload.user_prompt)
+        local_why = "The AI is not configured"
 
     asked_minutes = _minutes_in(payload.user_prompt)
     if asked_minutes is not None:
         target_card["duration_sec"] = int(round(asked_minutes * 60))                    # a time the SME names is set exactly, whatever the AI returned
     _rebalance_after_edit(outline_data, target_card, int(script.duration_minutes))      # the minutes still add up to the class length, and the card is inside its range
+    _write_card_summaries(script, outline_data)                                         # the card changed, so its summary is written again
     script.outline_json = json.dumps(outline_data)
     db.commit()
     info = []
+    if local_done == "note":
+        info.append(f"{local_why}, so your instruction could not be applied to the card. It was saved as a note for the writer: the script will follow it when it is written. Use Regenerate outline, or try the Chat again, to have the card itself changed.")
     if asked_minutes is not None:
         got = round(int(target_card.get("duration_sec") or 0) / 60.0, 1)
         info.append(f"This card now takes {_fmt_minutes(got)}; the other cards took the difference, so the class is still {_fmt_minutes(script.duration_minutes)}." if abs(got - asked_minutes) < 0.05
@@ -3425,25 +3589,22 @@ def _changed_minutes(before_outline, after_outline) -> list:
     return [c for _sid, c in _outline_card_list(after_outline) if str(c.get("card_id")) in old and int(c.get("duration_sec") or 0) != old[str(c.get("card_id"))]]
 
 
-def _apply_local_card_directive(target_card: dict, user_prompt: str):
-    """
-    Applies user chat directives (e.g., 'remove pacing', 'change title to X',
-    'make it 5 mins') directly to target card fields without wiping out existing text.
-    """
+_RENAME_ASK = re.compile(r"(?:\bre-?title(?:\s+(?:this card|the card|this|it))?\s+(?:to|as)|\brename(?:\s+(?:this card|the card|this|it))?\s+(?:to|as)|\b(?:change|set|make)\s+(?:the\s+)?title\s+(?:to|as|into)|\btitle\s*[:=])\s*(.+)$", re.I)
+
+
+def _apply_local_card_directive(target_card: dict, user_prompt: str) -> str:
+    """The card edits that need no AI, used when the AI is off or did not answer: remove a phrase, rename the card, or a time (the time itself is set by the caller).
+    Anything else is kept as the SME's own words in the card's plan note, which the writer follows. Returns what was done: "removed", "renamed", "time" or "note"."""
     prompt_lower = user_prompt.lower().strip()
-    
+
     # 1. Removal directives (e.g. "remove pacing", "remove setup", "remove X")
     if prompt_lower.startswith("remove ") or prompt_lower.startswith("delete "):
         target_term = prompt_lower.replace("remove ", "").replace("delete ", "").strip()
-        # Look in teaching_shape_note
         curr_note = target_card.get("teaching_shape_note", "")
         if target_term in curr_note.lower():
-            # Remove the phrase cleanly
-            import re
             cleaned = re.sub(re.escape(target_term), "", curr_note, flags=re.IGNORECASE)
             cleaned = cleaned.replace(" ,", ",").replace(",,", ",").strip(" ,.-")
             target_card["teaching_shape_note"] = cleaned
-        # Look in agenda_items
         new_agendas = []
         for ag in target_card.get("agenda_items", []):
             if target_term not in ag.lower():
@@ -3453,28 +3614,26 @@ def _apply_local_card_directive(target_card: dict, user_prompt: str):
                 if cleaned_ag:
                     new_agendas.append(cleaned_ag)
         target_card["agenda_items"] = new_agendas
-        return
+        return "removed"
 
-    # 2. Timing directives (e.g. "make it 5 minutes", "duration 6m")
-    import re
-    time_match = re.search(r"(\d+(\.\d+)?)\s*(min|m|minute)", prompt_lower)
-    if time_match:
-        mins = float(time_match.group(1))
-        target_card["duration_sec"] = int(mins * 60)
-
-    # 3. Title rename directives (e.g. "title: X" or "rename to X")
-    if "rename to " in prompt_lower or "title: " in prompt_lower:
-        new_title = re.split(r"rename to |title:\s*", user_prompt, flags=re.IGNORECASE)[-1].strip()
+    # 2. Title rename directives ("rename this card to X", "change the title to X", "title: X")
+    m = _RENAME_ASK.search(user_prompt.strip())
+    if m:
+        new_title = m.group(1).strip().strip("\"'\u2018\u2019\u201c\u201d").strip()
         if new_title:
-            target_card["title"] = new_title
-        return
+            target_card["title"] = new_title[:200]
+            return "renamed"
 
-    # 4. Content addition / refinement: append or update concept specifically
+    # 3. A time and nothing else ("make it 5 minutes"): the caller sets it, the instruction is not pasted into the note
+    if _minutes_in(user_prompt) is not None:
+        rest = re.sub(r"\b(make|set|it|this|card|quiz|to|take|takes|a|the|be|please|exactly|about|around|minutes?|mins?|min|seconds?|secs?|\d+(?:\.\d+)?)\b", " ", _MINUTES_ASK.sub(" ", prompt_lower))
+        if len(re.findall(r"[a-z]{2,}", rest)) < 2:
+            return "time"
+
+    # 4. Anything else: the SME's own words become the card's plan note, so the writer follows them
     curr_concept = target_card.get("teaching_shape_note", "")
-    if curr_concept:
-        target_card["teaching_shape_note"] = f"{curr_concept} | {user_prompt}"
-    else:
-        target_card["teaching_shape_note"] = user_prompt
+    target_card["teaching_shape_note"] = f"{curr_concept} | {user_prompt}" if curr_concept else user_prompt
+    return "note"
 
 # ==============================================================================
 # 4. SECTION-BY-SECTION SCRIPT GENERATION & ATTRIBUTES ENRICHMENT
@@ -3514,7 +3673,7 @@ def generate_section(
     start_card: int = Query(1, ge=1),
     end_card: int = Query(4, ge=1),
     section_id: Optional[str] = Query(None),
-    user_prompt: Optional[str] = Query(None),
+    user_prompt: Optional[str] = Query(None),        # kept so old callers still work; a change request goes through the card's Chat (chat-assist), not here
     _actor: User = Depends(script_guard(True)),
     db: Session = Depends(get_db)
 ):
@@ -3643,6 +3802,14 @@ def generate_section(
             sec_out = _write(block_a)
             for written in sec_out.get("cards", []):
                 written["card_id"] = spec.get("card_id")
+            if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap"):
+                from agents.writer import shorten_card
+                from agents.shared_context import word_budget as _dsa_budget
+                _cap = _dsa_budget(float(spec.get("duration_sec") or 300) / 60.0, "dsa")[1]
+                for written in sec_out.get("cards", []):                      # the model overshoots the limit it is told: a DSA card well over it is shortened once
+                    _k = "body_markdown" if written.get("body_markdown") else "content_script"
+                    if written.get(_k):
+                        written[_k] = shorten_card(written[_k], _cap, script.id)
             # The visual requests come from the approved outline, not from the writer: each visual card keeps its own
             # prompt, the agenda item or outcome it serves, and its place in the scope.
             sec_out["visual_requests"] = [_visual_request(v, spec.get("card_id")) for v in planned_visuals]
@@ -4105,7 +4272,14 @@ def regenerate_visual(script_id: int, visual_id: str, payload: VisualRegenerateR
     """Make this visual again from its current prompt: a flow by Gemini, a picture by Gemini, an animation by Claude."""
     bind_usage_script(script_id)       # every model call in this request is recorded against this script
     script = db.query(Script).filter(Script.id == script_id).first()
-    asset, spec, card_index, row = _regenerate_visual_asset(script, db, visual_id, payload.instruction, payload.skip_web)
+    try:
+        asset, spec, card_index, row = _regenerate_visual_asset(script, db, visual_id, payload.instruction, payload.skip_web)
+    except (HTTPException, LLMUnavailable):
+        raise
+    except Exception as e:
+        db.rollback()
+        print(f"Visual regeneration failed ({e}).")
+        raise HTTPException(status_code=502, detail="The visual could not be made this time. The old one is unchanged; try again.")
     _reopen_if_approved(db, script_id, _actor)
     db.commit()
     summary = _visual_summary(spec, card_index, row)
@@ -5627,8 +5801,37 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     if not card:
         raise HTTPException(status_code=404, detail="Card not found")
     if str(card.pedagogical_phase or "").lower().startswith("instructor"):
-        # Chat rewrites what the instructor says aloud. A note card is not spoken: it is fixed text with the SME's own details, and Chat would turn it into a made-up speech.
-        raise HTTPException(status_code=400, detail="This note is fixed text, not something the instructor says aloud, so Chat cannot change it. Use Edit to put in your own details.")
+        # A note card is not spoken, so Chat edits it as a NOTE: it keeps to what the SME asked, invents no details, and never turns it into a speech.
+        if not (llm_configured() and os.getenv("EXECUTION_MODE", "hybrid") != "mock"):
+            raise HTTPException(status_code=503, detail="The AI is not configured, so it cannot revise the card. Add the AI key in backend/.env and restart.")
+        note_prompt = (
+            "You are editing an INSTRUCTOR NOTE card of a lecture script. It is a short note for the instructor. It is NOT spoken to the class.\n\n"
+            f'<note title="{card.title}">\n{card.content_script or ""}\n</note>\n\n'
+            f"SME INSTRUCTION: {payload.user_prompt}\n\n"
+            "Rules:\n"
+            "- Apply the instruction and keep the result a note to the instructor, not a speech: no greetings to learners, no 'I' and 'we' talking to the class.\n"
+            "- Keep it short, in the same form as the note now (a line or a short list).\n"
+            "- Add no name, date, link, number or fact the SME did not give. Where a detail is needed and missing, leave a bracketed placeholder such as [add the date].\n"
+            "- Simple English, short sentences. No em dashes.\n"
+            "- Return ONLY the revised note text, no title, no labels, no markdown wrapper."
+        )
+        try:
+            revised = call_llm_chat(messages=[{"role": "user", "content": note_prompt}], max_tokens=700, temperature=0.3, agent="chat_assist", script_id=script_id)
+        except LLMUnavailable:
+            raise
+        except Exception as e:
+            print(f"AI note chat failed ({e}).")
+            raise HTTPException(status_code=502, detail="The AI could not revise this note. Your note is unchanged; try again.")
+        revised = re.sub(r"^```[a-z]*\n|\n```$", "", (revised or "").strip()).strip()
+        if not revised:
+            raise HTTPException(status_code=502, detail="The AI gave an empty note. Your note is unchanged; try again.")
+        card.content_script = revised
+        _reopen_if_approved(db, script_id, _actor)
+        db.commit()
+        db.refresh(card)
+        return {"status": "REVISED", "card_index": card.card_index, "new_content_script": card.content_script, "code_changed": False, "code_snippet": card.code_snippet,
+                "code_language": card.code_language, "code_run": None, "stage_directions": card.stage_directions, "notes": [], "info": [], "duration_mins": card.duration_mins,
+                "message": f"Note {card.card_index} revised based on prompt: '{payload.user_prompt}'"}
 
     asked_minutes = _minutes_in(payload.user_prompt)
     chat_notes_time: list = []
@@ -5711,7 +5914,11 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
         print(f"AI chat-assist failed ({e}).")
         raise HTTPException(status_code=502, detail="The AI could not revise this card. Your card is unchanged; try again.")
 
+    if not (refined_script or "").strip():
+        raise HTTPException(status_code=502, detail="The AI gave an empty answer. Your card is unchanged; try again.")      # an empty reply must never blank the card
     refined_script, chat_notes = _chat_answer_without_problems(script_id, db, card, refined_script, payload.user_prompt, before=card.content_script or "")
+    if not (refined_script or "").strip():
+        raise HTTPException(status_code=502, detail="The AI gave an empty answer. Your card is unchanged; try again.")
     card.content_script = refined_script
     if code_changed:
         card.code_snippet, card.code_language = new_code, new_lang

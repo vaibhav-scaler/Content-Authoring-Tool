@@ -2530,7 +2530,8 @@ function renderOutlineGate(outlineData) {
           <span class="card-time-badge">${c.duration_mins}m</span>
         </div>
         <div class="outline-card-title">${escapeHtml(c.title)}</div>
-        <div class="outline-card-desc" id="outlineCardDesc_${c.card_index}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>
+        <div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>
+        ${c.description ? `<div class="outline-card-purpose" id="outlineCardPurpose_${c.card_index}"><span class="outline-card-purpose-label">What this card is for</span>${escapeHtml(c.description)}</div>` : ""}
         <div class="outline-card-bottom">
           <span class="phase-tag">${escapeHtml(c.pedagogical_phase)}</span>
           ${c.level ? `<span class="level-chip level-${escapeHtml(c.level)}" title="Planned from the beginner/advanced split">${escapeHtml(c.level)}</span>` : ""}
@@ -2848,7 +2849,7 @@ async function openAddOutlineCard(afterIndex) {
     <label class="ask-label">Title</label>
     <input type="text" class="ask-input" data-f="title" maxlength="140" placeholder="For example: Build a pizza order in JSON">
     <label class="ask-label">Kind of card</label>
-    <select class="ask-input" data-f="type"><option value="concept">Concept</option><option value="walkthrough">Walkthrough</option><option value="problem">Problem</option><option value="quiz">Quiz</option></select>
+    <select class="ask-input" data-f="type"><option value="concept">Concept</option><option value="walkthrough">Walkthrough</option><option value="problem">Problem</option><option value="quiz">Quiz</option><option value="announcement">Announcement</option><option value="instructor_note">Instructor note</option><option value="custom">Custom section</option></select>
     <label class="ask-label">Agenda item it is for</label>
     <select class="ask-input" data-f="item"><option value="">None</option>${agendaItems.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a.length > 90 ? a.slice(0, 87) + "..." : a)}</option>`).join("")}</select>
     <label class="ask-label">Minutes</label>
@@ -2860,6 +2861,10 @@ async function openAddOutlineCard(afterIndex) {
   const f = (k) => wrap.querySelector(`[data-f="${k}"]`);
   const err = wrap.querySelector(".ask-error");
   const close = () => wrap.remove();
+  f("type").addEventListener("change", () => {          // an announcement, a note or a custom section is short and is not about an agenda item
+    const note = ["announcement", "instructor_note", "custom"].includes(f("type").value);
+    f("item").value = ""; f("minutes").min = note ? 1 : 2; f("minutes").max = note ? 3 : 10; f("minutes").value = note ? 2 : 6;
+  });
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   wrap.addEventListener("click", async (e) => {
     const act = e.target.dataset && e.target.dataset.act;
@@ -3059,40 +3064,29 @@ async function advanceNextCard(targetCardIndex) {
 
 window.advanceNextCard = advanceNextCard;
 
+// Prompt Assist and ReThink act on the card just written (the one the gate above says to review), never on a fixed block of four cards.
 async function promptCurrentSectionAssist() {
-  const promptText = prompt(`Enter prompt instruction for Section ${currentDraftSectionIndex} (e.g. "Add everyday UPI payment failure example" or "Simplify the code trace"):`);
-  if (!promptText || !promptText.trim()) return;
-
-  try {
-    showLoader(`Refining Section ${currentDraftSectionIndex} with Claude Sonnet...`);
-    // Re-draft section with SME prompt guidance
-    const start = (currentDraftSectionIndex - 1) * 4 + 1;
-    const end = currentDraftSectionIndex * 4;
-    const q = encodeURIComponent(promptText.trim());
-    await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${start}&end_card=${end}&section_id=sec_${currentDraftSectionIndex}&user_prompt=${q}`, {
-      method: "POST"
-    });
-    await loadScriptStudioView();
-    updateSectionGateState();
-  } catch (err) {
-    alert("Error assisting section: " + err.message);
-  } finally {
-    hideLoader();
-  }
+  const cards = currentLoadedCards || [];
+  const latest = cards[cards.length - 1];
+  if (!latest) { alert("No card has been written yet. Draft the first card, then ask for a change."); return; }
+  openChatAssistModal(latest.card_index, latest.title);          // the same Chat box as the card's own Chat button
 }
 
 async function rethinkCurrentSection() {
-  if (!confirm(`ReThink Section ${currentDraftSectionIndex} and regenerate it from scratch?`)) return;
-  const start = (currentDraftSectionIndex - 1) * 4 + 1;
-  const end = currentDraftSectionIndex * 4;
-
+  const cards = currentLoadedCards || [];
+  const latest = cards[cards.length - 1];
+  if (!latest) { alert("No card has been written yet."); return; }
+  const n = latest.card_index;
+  if (!confirm(`ReThink Card ${n} and write it again from scratch?` + (latest.is_approved ? "\n\nIt is approved now; writing it again takes the approval back." : ""))) return;
   try {
-    showLoader(`ReThinking Section ${currentDraftSectionIndex}...`);
-    await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${start}&end_card=${end}&section_id=sec_${currentDraftSectionIndex}`, {
-      method: "POST"
-    });
+    showLoader(`ReThinking Card ${n}...`);
+    const secId = (latest.section_id && String(latest.section_id)) || `sec_${Math.max(1, Math.ceil(n / 4))}`;
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${n}&end_card=${n}&section_id=${encodeURIComponent(secId)}`, { method: "POST" });
     await loadScriptStudioView();
     updateSectionGateState();
+    if (!res.ok) alert(`Card ${n} could not be written again; the old text is kept.\n\n` + await responseProblem(res));
+  } catch (err) {
+    alert("Error rewriting the card: " + (err.message || err));
   } finally {
     hideLoader();
   }
@@ -3979,7 +3973,11 @@ function renderCardsStream(cards) {
   if (!stream) return;
   stream.innerHTML = "";
 
-  cards.forEach(c => {
+  const phaseOf = (x) => String(x.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_");
+  const agendaAt = cards.findIndex(x => phaseOf(x) === "agenda");          // a section of the SME's own goes after the agenda card and before the recap
+  cards.forEach((c, pos) => {
+    c._canAddBelow = agendaAt >= 0 && pos >= agendaAt && phaseOf(c) !== "recap";
+    c._cardsBefore = cards.slice(0, pos);
     let stageDirHtml = c.stage_directions ? `
       <div class="script-stage-direction-cue">
         <span class="stage-cue-tag">Instructor Staging Cue</span>
@@ -4128,6 +4126,10 @@ function renderCardsStream(cards) {
           <button type="button" class="script-card-action-btn script-card-redo-btn" ${c.redo_count ? "" : "disabled"} onclick="redoCardChange(${c.id})" title="${c.redo_count ? "Put back the change you just undid" : "Nothing to redo"}">
             Redo
           </button>
+          ${c._canAddBelow ? `<button type="button" class="script-card-action-btn script-card-add-btn" onclick="openAddWrittenCard(${c.card_index})" title="Add an announcement, a note for the instructor or another section after Card ${c.card_index}">+ Add section</button>` : ""}
+          ${writtenCardIsProtected(c, c._cardsBefore) ? "" : `<button type="button" class="script-card-action-btn script-card-delete-btn" onclick="deleteWrittenCard(${c.card_index}, ${jsArg(c.title)})" title="Delete Card ${c.card_index}">
+            Delete
+          </button>`}
         </div>
       </section>
     `;
@@ -4827,6 +4829,84 @@ async function onSaveCardEdit() {
 }
 
 // Undo and Redo for a card: the server puts back the card's earlier (or later) words, and the script page is drawn again.
+// The opening cards and the recap stay in every class (the same rule as the outline); a break can be deleted.
+function writtenCardIsProtected(c, before) {
+  const phase = String(c.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_");
+  if (/^break\b/i.test(String(c.title || ""))) return false;
+  if (phase === "instructor_note" && Array.isArray(before)) {          // a note is part of the frame only while it opens the class; one added later is the SME's to delete
+    return !before.some(x => ["welcome", "agenda"].includes(String(x.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_")));
+  }
+  return ["instructor_note", "welcome", "agenda", "recap"].includes(phase);
+}
+
+// Add a section of the SME's own (an announcement, a note for the instructor, any other section) after a written card. The SME writes its text; no AI is used.
+function openAddWrittenCard(afterIndex) {
+  const wrap = document.createElement("div");
+  wrap.className = "ask-overlay";
+  wrap.innerHTML = `<div class="ask-box" role="dialog" aria-modal="true" aria-label="Add a section">
+    <h3>Add a section after Card ${afterIndex}</h3>
+    <p>For things that are not an agenda topic, such as an announcement or a note for the instructor. You write the text. The other cards give up a little time so the class keeps its length.</p>
+    <label class="ask-label">Kind of section</label>
+    <select class="ask-input" data-f="type"><option value="announcement">Announcement</option><option value="instructor_note">Instructor note</option><option value="custom">Custom section</option></select>
+    <label class="ask-label">Title</label>
+    <input type="text" class="ask-input" data-f="title" maxlength="140" placeholder="For example: Contest on Sunday">
+    <label class="ask-label">What it says</label>
+    <textarea class="ask-input" data-f="text" rows="5" style="min-height:120px" maxlength="4000" placeholder="An announcement is read aloud. A note for the instructor is not."></textarea>
+    <label class="ask-label">Minutes</label>
+    <input type="number" class="ask-input" data-f="minutes" min="1" max="3" step="0.5" value="2">
+    <div class="ask-error hidden" role="alert"></div>
+    <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="ok">Add section</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const f = (k) => wrap.querySelector(`[data-f="${k}"]`);
+  const err = wrap.querySelector(".ask-error");
+  const close = () => wrap.remove();
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  wrap.addEventListener("click", async (e) => {
+    const act = e.target.dataset && e.target.dataset.act;
+    if (act === "cancel" || e.target === wrap) return close();
+    if (act !== "ok") return;
+    const title = f("title").value.trim(), text = f("text").value.trim();
+    if (!title || !text) { err.textContent = !title ? "Give the section a title." : "Write what the section says."; err.classList.remove("hidden"); (!title ? f("title") : f("text")).focus(); return; }
+    close();
+    try {
+      showLoader("Adding the section...");
+      const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ after_card_index: afterIndex, title, card_type: f("type").value, minutes: parseFloat(f("minutes").value) || 2, text })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not add the section");
+      await loadScriptStudioView();
+    } catch (e2) {
+      alert("Could not add the section: " + (e2.message || e2));
+    } finally {
+      hideLoader();
+    }
+  });
+  f("title").focus();
+}
+window.openAddWrittenCard = openAddWrittenCard;
+
+async function deleteWrittenCard(cardIndex, title) {
+  if (!confirm(`Delete Card ${cardIndex} "${title}"? Its words, code and pictures are removed, the cards after it move up one number, and its minutes go to the other cards so the class keeps its length. This cannot be undone.`)) return;
+  try {
+    showLoader(`Deleting Card ${cardIndex}...`);
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${cardIndex}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not delete the card");
+    await loadScriptStudioView();
+    if ((data.uncovered_agenda_items || []).length) {
+      alert(`Card deleted. These agenda items no longer have a card of their own:\n- ${data.uncovered_agenda_items.join("\n- ")}\nAdd a card for them, or run the review to see what is missing.`);
+    }
+  } catch (err) {
+    alert("Could not delete the card: " + (err.message || err));
+  } finally {
+    hideLoader();
+  }
+}
+window.deleteWrittenCard = deleteWrittenCard;
+
 async function stepCardHistory(cardId, which) {
   try {
     showLoader(which === "undo" ? "Undoing..." : "Redoing...");

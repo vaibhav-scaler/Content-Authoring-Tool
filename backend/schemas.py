@@ -162,6 +162,7 @@ class OutlineCardItem(BaseModel):
     visual_type: Optional[str] = "mermaid" # "mermaid", "image", "animation", "none"
     level: Optional[str] = None            # "beginner", "bridge" or "advanced": planned from the SME's beginner/advanced split
     has_code: Optional[bool] = None        # planned from the SME's code ratio: does this card carry code?
+    description: Optional[str] = None      # what this card is for and what it will contain, in plain words (see agents.outliner.describe_card)
 
 class OutlineSectionOut(BaseModel):
     section_id: str
@@ -340,6 +341,14 @@ class QuizRegenerateRequest(BaseModel):
 class CodeTryRequest(BaseModel):
     code: Optional[str] = None           # the code as it is in the editor, not saved yet; None runs the card's saved code
     language: Optional[str] = None
+
+
+class ScriptCardAddRequest(BaseModel):
+    after_card_index: int = Field(..., description="The new card goes after this card (1 is the first card)")
+    title: str
+    card_type: str = "announcement"      # announcement, instructor_note or custom: a section of the SME's own
+    minutes: float = 2
+    text: str = Field(..., description="What the card says (an announcement) or tells the instructor (a note), written by the SME")
 
 
 class ChatAssistRequest(BaseModel):
