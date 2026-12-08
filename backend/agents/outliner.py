@@ -1076,7 +1076,12 @@ def fit_outline_to_rules(outline: Dict[str, Any], target_minutes: int, agendas: 
     logistics = [c for c in cards if is_logistics(c)]
     cap_logistics = int(0.14 * target_minutes * 60)
     while len(logistics) > 2 and len(logistics) * lo_hi["teach"][0] * 60 > cap_logistics:
-        host, gone = logistics[-2], logistics[-1]
+        foldable = [c for c in logistics if c.get("card_type") not in ("concept", "problem", "walkthrough")]      # a card that teaches an agenda item is never folded away: "Dashboard walkthrough" is an agenda item
+        if not foldable:
+            break
+        gone = foldable[-1]
+        at = logistics.index(gone)
+        host = logistics[at - 1] if at > 0 else logistics[at + 1]
         host["agenda_items"] = list(dict.fromkeys(list(host.get("agenda_items") or []) + list(gone.get("agenda_items") or [])))
         note = (host.get("teaching_shape_note") or "").rstrip(". ")
         host["teaching_shape_note"] = ((note + ". " if note else "") + "Also cover: " + (gone.get("title") or "").rstrip("."))[:600]
@@ -1559,6 +1564,7 @@ def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target
         outline = ensure_min_visuals(outline)
         outline = ensure_animations(outline, min_animations)
         outline = finalize_plan(outline, beginner_pct, code_ratio, agendas=agendas, target_minutes=target_minutes, kit_topics=kit_topics)
+    outline = one_card_per_agenda_item(outline, agendas)                         # finishing the plan can fold a card into another: an item is still taught in one card only
     outline = settle_break(outline, agendas, target_minutes)
     return outline
 

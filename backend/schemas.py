@@ -184,6 +184,7 @@ class OutlineResponse(BaseModel):
     continuity: Optional[Dict[str, Any]] = None        # the class before this one (and whether its script is approved) and the upcoming classes not to teach
     overlap_analysis: Optional[str] = "No overlap detected with previous/subsequent classes in module."
     agenda_items: Optional[List[str]] = None             # the SME's agenda items, for the Add card form
+    instruction_notes: Optional[List[str]] = None          # what the SME asked for in Regenerate outline that could not be done, so the screen can say so
     time_check: Optional[Dict[str, Any]] = None            # do the planned minutes add up to the class length: status ok/under/over and a message saying what to do
     overlap_flags: Optional[List[Dict[str, Any]]] = None   # cards that plan something an earlier or a later class of the module teaches (FR-10)
 

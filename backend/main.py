@@ -3248,6 +3248,74 @@ def _save_edited_sections(script, sections, normalise_visuals: bool = False):
     script.outline_json = json.dumps(curr)
 
 
+_REDO_WORDS = re.compile(r"\b(reproduce|regenerate|re-?generate|redo|re-?create|remake|rewrite|redraft|re-?draft|refresh|redesign|re-?plan|again|differently|new version|fresh)\b", re.I)
+_CARD_NUMBERS = re.compile(r"\bcards?\s*(?:no\.?\s*|number\s*|#\s*)?(\d{1,2}(?:\s*(?:,|and|&)\s*\d{1,2})*)", re.I)
+
+
+def _redo_targets(feedback: str, old_cards: list) -> list:
+    """The card numbers the SME names with a "make it again" word ("reproduce card 8"): these must come back different. Empty when no such word is used."""
+    if not feedback or not _REDO_WORDS.search(feedback):
+        return []
+    nums = []
+    for m in _CARD_NUMBERS.finditer(feedback):
+        nums += [int(x) for x in re.findall(r"\d+", m.group(1))]
+    return [n for n in dict.fromkeys(nums) if 1 <= n <= len(old_cards)]
+
+
+def _redo_lines(nums: list, old_cards: list) -> list:
+    return [f"- Card {n} (\"{old_cards[n - 1].get('title')}\") must come back DIFFERENT: a new title and a new plan note for the same agenda item(s), the same type and about the same minutes. "
+            f"Do NOT return it as it is now." for n in nums]
+
+
+def _norm_title(t) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(t or "").lower()).strip()
+
+
+def _outline_misses(named: list, old_cards: list, new_outline) -> list:
+    """What the SME asked that the new outline plainly did not do, judged by code: a card named with a "make it again" word that came back with the same title."""
+    new_titles = {_norm_title(c.get("title")) for _sid, c in _outline_card_list(new_outline)} if isinstance(new_outline, dict) else set()
+    return [f"Card {n} (\"{old_cards[n - 1].get('title')}\") came back unchanged." for n in named if _norm_title(old_cards[n - 1].get("title")) in new_titles]
+
+
+def _ai_outline_check(script_id: int, instruction: str, old_outline, new_outline) -> list:
+    """One small request: did the new outline do what the SME asked? Returns what is missing, or [] when it is done (or when the check could not run)."""
+    from agents.outliner import outline_digest
+    prompt = (f"An SME asked an outline planner to change a lecture outline.\nSME INSTRUCTION: {instruction}\n\nOUTLINE BEFORE:\n{outline_digest(old_outline)}\n\nOUTLINE AFTER:\n{outline_digest(new_outline)}\n\n"
+              "This is only an OUTLINE: a plan that lists each card's type, title, topic and minutes. The spoken text of the cards is written later, after the outline is approved, so never count missing card text "
+              "as something not done. When the SME asks to redo, reproduce or rewrite a card and its content, that is done when the card has a new title and plan. "
+              'Did the AFTER outline do everything the instruction asked, as far as an outline can? Ignore changes that were not asked about. If you are not sure, answer done true. '
+              'List in "missing" only things that are really not done and that an outline can show; never list something that was done. '
+              'Reply with the JSON object and nothing else, no explanation before or after: {"done": true or false, "missing": ["what is still not done", ...]}')
+    try:
+        got = _check_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=300, temperature=0.0, agent="outline_instruction_check", script_id=script_id)
+    except Exception as e:                    # the check is extra: when it cannot run the outline stands
+        print(f"Outline instruction check skipped: {str(e)[:100]}")
+        return []
+    if isinstance(got, dict) and got.get("done") is False:
+        return [str(x)[:260] for x in (got.get("missing") or [])][:4] or ["the instruction was not fully done"]
+    return []
+
+
+def _outline_that_follows(script_id: int, typed: str, ask: str, named: list, old_cards: list, old_outline, outline, plan) -> tuple:
+    """Make sure the SME's instruction was done: judged by code (a card named with "reproduce" must have changed) and by one small AI request. When it was not, the planner is asked once
+    more with the exact list of what is missing, and the outline with fewer misses is kept. Returns (outline, what is still not done), so the screen can say so. Best effort."""
+    try:
+        misses = _outline_misses(named, old_cards, outline) or _ai_outline_check(script_id, typed, old_outline, outline)
+        if not misses:
+            return outline, []
+        retry = plan(ask + "\n\nYOUR LAST ATTEMPT DID NOT DO THIS:\n- " + "\n- ".join(misses) + "\nDo every one of them now, and still keep what the SME did not mention.")
+        if isinstance(retry, dict) and retry.get("sections"):
+            again = _outline_misses(named, old_cards, retry) or _ai_outline_check(script_id, typed, old_outline, retry)
+            if len(again) <= len(misses):
+                return retry, again
+        return outline, misses
+    except LLMUnavailable:
+        raise
+    except Exception as e:
+        print(f"Outline instruction follow-up skipped: {str(e)[:120]}")
+        return outline, []
+
+
 @app.post("/api/scripts/{script_id}/outline/action")
 def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
     """Human Gate: SME selects [GTG], [Edit], or [ReThink]."""
@@ -3334,36 +3402,49 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
             _old_outline = json.loads(script.outline_json) if script.outline_json else None
         except ValueError:
             _old_outline = None
-        outline_data = generate_sections_outline(
-            class_title=effective_title,
-            agendas=agendas,
-            duration_minutes=script.duration_minutes,
-            content_mix_beginner=script.content_mix_beginner,
-            code_ratio=script.code_ratio,
-            memory_context=memory,
-            block_a_context=block_a,
-            learning_outcomes=_effective_outcomes(script),
-            additional_resources=_resources_with_feedback(script),
-            api_docs=script.api_docs,
-            reference_urls=script.reference_urls,
-            rethink_feedback=(("The SME changed the class agenda to exactly the agenda items in the context above. The old outline was planned for a different agenda, so plan the whole outline again "
-                               "for these items and do not keep its cards or titles. Plan cards only for these agenda items.") if agenda_changed else payload.revision_feedback),
-            rethink=True,
-            current_outline=None if agenda_changed else _old_outline,
-            earlier_feedback=(_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None,
-            track=trk_name,
-            script_id=script.id,
-            profile=_script_profile(script)
-        )
-        if isinstance(outline_data, dict) and outline_data.get("sections"):
-            from agents.outliner import shape_outline, min_animations_for
-            _first, _prev_mod = _module_start(script, db)
-            outline_data = shape_outline(outline_data, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
-                                         drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
-                                         beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                         min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
-            if (payload.revision_feedback or "").strip():             # remembered, so the next ReThink keeps honouring what was already asked
-                outline_data["sme_feedback"] = (((_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None) or [])[-4:] + [payload.revision_feedback.strip()]
+        def _plan(rethink_text):
+            """One planning request and the tool's own rules on its answer."""
+            planned = generate_sections_outline(
+                class_title=effective_title,
+                agendas=agendas,
+                duration_minutes=script.duration_minutes,
+                content_mix_beginner=script.content_mix_beginner,
+                code_ratio=script.code_ratio,
+                memory_context=memory,
+                block_a_context=block_a,
+                learning_outcomes=_effective_outcomes(script),
+                additional_resources=_resources_with_feedback(script),
+                api_docs=script.api_docs,
+                reference_urls=script.reference_urls,
+                rethink_feedback=rethink_text,
+                rethink=True,
+                current_outline=None if agenda_changed else _old_outline,
+                earlier_feedback=(_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None,
+                track=trk_name,
+                script_id=script.id,
+                profile=_script_profile(script)
+            )
+            if isinstance(planned, dict) and planned.get("sections"):
+                from agents.outliner import shape_outline, min_animations_for
+                _first, _prev_mod = _module_start(script, db)
+                planned = shape_outline(planned, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
+                                        drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
+                                        beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
+                                        min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
+            return planned
+
+        typed = (payload.revision_feedback or "").strip()
+        old_cards = [c for _sid, c in _outline_card_list(_old_outline)] if isinstance(_old_outline, dict) else []
+        named = [] if agenda_changed else _redo_targets(typed, old_cards)           # "reproduce card 8": the card must really come back different
+        agenda_text = ("The SME changed the class agenda to exactly the agenda items in the context above. The old outline was planned for a different agenda, so plan the whole outline again "
+                       "for these items and do not keep its cards or titles. Plan cards only for these agenda items.")
+        ask = agenda_text if agenda_changed else (typed + ("\n" + "\n".join(_redo_lines(named, old_cards)) if named else "") if typed else payload.revision_feedback)
+        outline_data = _plan(ask)
+        instruction_notes: list = []
+        if typed and not agenda_changed and isinstance(outline_data, dict) and outline_data.get("sections"):
+            outline_data, instruction_notes = _outline_that_follows(script.id, typed, ask, named, old_cards, _old_outline, outline_data, _plan)
+        if isinstance(outline_data, dict) and outline_data.get("sections") and typed:
+            outline_data["sme_feedback"] = (((_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None) or [])[-4:] + [typed]       # remembered, so the next ReThink keeps honouring what was already asked
         _write_card_summaries(script, outline_data)
         script.outline_json = json.dumps(outline_data)
         db.commit()
@@ -3407,6 +3488,7 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
         continuity=_continuity_summary(script, db),
             running_example=outline_data.get("running_example"),
             assumptions=outline_data.get("assumptions"),
+            instruction_notes=instruction_notes or None,
             overlap_analysis=f"ReThink applied with feedback: '{payload.revision_feedback or 'Divergent structure requested'}'"
         )
 
@@ -3529,7 +3611,7 @@ def _keep_what_was_not_asked(before: dict, card: dict, directive: str) -> None:
         card["visuals_planned"] = before.get("visuals_planned", [])
     if not re.search(r"minute|\bmins?\b|duration|longer|shorter|\btime\b|seconds", low):
         card["duration_sec"] = before.get("duration_sec", card.get("duration_sec"))
-    if not re.search(r"\btype\b|turn (it )?into|change (it )?to a|make (it )?a (quiz|concept|walkthrough)", low):
+    if not re.search(r"\btype\b|\b(turn|change|convert|switch|make)\b[^.]{0,30}\b(into|to|as)\s+an?\s+(quiz|concept|walkthrough|problem|faq|recap)\b|\bmake\s+(?:it|this|this card|the card)\s+an?\s+(quiz|concept|walkthrough|problem|faq|recap)\b", low):
         card["card_type"] = before.get("card_type", card.get("card_type"))
 
 
@@ -6025,6 +6107,31 @@ def _chat_problems(script, card, text: str) -> list:
     return [f["problem"] + (f' ("{f["quote"][:80]}")' if f.get("quote") else "") for f in found][:6]
 
 
+_SWAP_TAIL = re.compile(r"\s*(?:,\s*)?(?:everywhere|throughout|in\s+(?:this|the)\s+(?:card|text|script)|in\s+all\b.*|please|thanks)\s*[.!]?\s*$", re.I)
+_SWAP_PLAIN = re.compile(r"^(?:please\s+)?(?:replace|swap|substitute)\s+(?:every\s+|all\s+)?(?:the\s+)?(?:word|term|phrase|name)?\s*[\"'\u2018\u201c]?(\w[\w\- ]{0,38}?)[\"'\u2019\u201d]?\s+(?:with|by|for)\s+(?:the\s+)?(?:word|term|phrase|name)?\s*[\"'\u2018\u201c]?(\w[\w\- ]{0,38}?)[\"'\u2019\u201d]?\s*[.!]?$", re.I)
+_SWAP_QUOTED = re.compile(r"^(?:please\s+)?change\s+[\"'\u2018\u201c]([^\"'\u2019\u201d]{1,40})[\"'\u2019\u201d]\s+(?:to|into|with)\s+[\"'\u2018\u201c]([^\"'\u2019\u201d]{1,40})[\"'\u2019\u201d]\s*[.!]?$", re.I)
+_WORD_CEILING = re.compile(r"\b(?:under|below|less than|fewer than|at most|no more than|up to|within|max(?:imum)?(?: of)?)\s+(\d{2,4})\s*words?\b", re.I)
+
+
+def _replace_ask(instruction: str):
+    """(old, new) when the SME's whole instruction is "replace this word with that word": a plain swap that code can check, so the AI check is not needed (and cannot misjudge it).
+    "change the title to Foo" is not a swap of words in the text, so only a quoted "change 'a' to 'b'" counts besides replace/swap/substitute."""
+    text = (instruction or "").strip()
+    while True:                                                        # "... everywhere in this card, please": strip the endings one by one
+        stripped = _SWAP_TAIL.sub("", text)
+        if stripped == text:
+            break
+        text = stripped
+    m = _SWAP_PLAIN.match(text) or _SWAP_QUOTED.match(text)
+    return (m.group(1).strip().lower(), m.group(2).strip().lower()) if m else None
+
+
+def _word_ceiling(instruction: str):
+    """N when the SME asked for fewer than N words ("under 150 words"), else None."""
+    m = _WORD_CEILING.search(instruction or "")
+    return int(m.group(1)) if m else None
+
+
 def _instruction_misses(instruction: str, before: str, after: str) -> list:
     """What the SME's instruction asked for that the rewrite did not do, judged by code for the asks that can be measured: a length, shorter or longer, a word to remove or add,
     an example, a welcome back. The AI check (_ai_instruction_check) covers the rest."""
@@ -6032,10 +6139,17 @@ def _instruction_misses(instruction: str, before: str, after: str) -> list:
     low, a_low = (instruction or "").lower(), (after or "").lower()
     wb, wa = len(spoken_text(before).split()), len(spoken_text(after).split())
     miss = []
-    m = re.search(r"\b(\d{2,4})\s*words?\b", low)
-    if m and abs(wa - int(m.group(1))) > 0.2 * int(m.group(1)):
-        n = int(m.group(1))
-        miss.append(f"it must have between {int(n * 0.85)} and {int(n * 1.15)} words (you asked for {n}), but it has {wa}: " + ("add a little more detail" if wa < n else "cut some words"))
+    m = re.search(r"\b(?:(under|below|less than|fewer than|at most|no more than|up to|within|max(?:imum)?(?: of)?|over|above|more than|at least|min(?:imum)?(?: of)?)\s+)?(\d{2,4})\s*words?\b", low)
+    if m:
+        n, qualifier = int(m.group(2)), (m.group(1) or "")
+        if re.match(r"under|below|less|fewer|at most|no more|up to|within|max", qualifier):          # a ceiling: "under 150 words" means 149 at most, not about 150
+            if wa > n:
+                miss.append(f"it must have at most {n} words (you asked for under {n}), but it has {wa}: cut some words")
+        elif re.match(r"over|above|more|at least|min", qualifier):                                    # a floor
+            if wa < n:
+                miss.append(f"it must have at least {n} words, but it has {wa}: add a little more detail")
+        elif abs(wa - n) > 0.2 * n:
+            miss.append(f"it must have between {int(n * 0.85)} and {int(n * 1.15)} words (you asked for {n}), but it has {wa}: " + ("add a little more detail" if wa < n else "cut some words"))
     m = re.search(r"\b(\d{1,2})\s*(?:short\s+)?sentences?\b", low)
     if m and abs(len(_sentences(spoken_text(after))) - int(m.group(1))) > 1:
         miss.append(f"it should be {m.group(1)} sentences, but it has {len(_sentences(spoken_text(after)))}")
@@ -6049,6 +6163,13 @@ def _instruction_misses(instruction: str, before: str, after: str) -> list:
             miss.append(f'"{quoted}" is still in the text')
         elif re.search(r"\b(add|include|mention|say|use)\b[^.]*" + re.escape(quoted.lower()), low) and not after_has and not before_has:
             miss.append(f'"{quoted}" is not in the text')
+    swap = _replace_ask(instruction)
+    if swap:
+        old_w, new_w = swap
+        if re.search(r"\b" + re.escape(old_w) + r"\b", a_low):
+            miss.append(f'"{old_w}" is still in the text')
+        if re.search(r"\b" + re.escape(old_w) + r"\b", (before or "").lower()) and not re.search(r"\b" + re.escape(new_w) + r"\b", a_low):
+            miss.append(f'"{new_w}" is not in the text')
     if re.search(r"\bwelcome back\b", low) and "welcome back" not in a_low:
         miss.append('it should say "welcome back"')
     if re.search(r"\b(add|give|include|use)\s+(?:an?|one|another)\s+(?:simple\s+|everyday\s+|real[- ]life\s+)?example\b", low) and not re.search(r"(?i)\bfor (?:example|instance)\b|\bimagine\b|\bsuppose\b|\bsay you\b|\blet's say\b", after or ""):
@@ -6058,7 +6179,11 @@ def _instruction_misses(instruction: str, before: str, after: str) -> list:
 
 def _ai_instruction_check(script_id: int, instruction: str, before: str, after: str) -> list:
     """One small request: did the rewrite do what the SME asked? Returns what is missing, or [] when it is done (or when the check itself could not run)."""
-    prompt = (f"An SME asked an editor to change a card of spoken lecture text.\nSME INSTRUCTION: {instruction}\n\nBEFORE:\n{before[:2500]}\n\nAFTER:\n{after[:2500]}\n\n"
+    def seen(t: str, limit: int = 7000) -> str:
+        """All of a card, or its beginning and its end when it is very long: a change at the end or in the middle must not be out of the checker's sight."""
+        t = t or ""
+        return t if len(t) <= limit else t[: limit // 2] + "\n[... the middle is left out here ...]\n" + t[-(limit // 2):]
+    prompt = (f"An SME asked an editor to change a card of spoken lecture text.\nSME INSTRUCTION: {instruction}\n\nBEFORE:\n{seen(before)}\n\nAFTER:\n{seen(after)}\n\n"
               'Did the AFTER text do everything the instruction asked? Ignore style that was not asked about. Return ONLY JSON: {"done": true or false, "missing": ["what is still not done", ...]}')
     try:
         got = _check_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=300, temperature=0.0, agent="chat_assist_check", script_id=script_id)
@@ -6082,8 +6207,9 @@ def _chat_answer_without_problems(script_id: int, db: Session, card, text: str, 
         def judge(candidate: str) -> list:
             return _chat_problems(script, card, candidate) + _instruction_misses(instruction, before, candidate)
 
+        plain_swap = _replace_ask(instruction) is not None            # code judges a plain swap exactly; the AI check is left out
         best, best_problems = text, judge(text)
-        if not best_problems:
+        if not best_problems and not plain_swap:
             best_problems = [f"not done: {m}" for m in _ai_instruction_check(script_id, instruction, before, best)]
         for _ in range(2):
             if not best_problems:
@@ -6095,10 +6221,24 @@ def _chat_answer_without_problems(script_id: int, db: Session, card, text: str, 
             if not second.strip():
                 break
             problems = judge(second)
-            if not problems:
+            if not problems and not plain_swap:
                 problems = [f"not done: {m}" for m in _ai_instruction_check(script_id, instruction, before, second)]
             if len(problems) < len(best_problems):
                 best, best_problems = second, problems
+        cap = _word_ceiling(instruction)
+        if cap and any("at most" in p_ for p_ in best_problems):          # still over the limit the SME gave: dedicated shortening passes, each aimed lower, until it is under
+            from agents.writer import shorten_card
+            from agents.rule_checker import spoken_text as _spoken_text
+            cur = best
+            for factor in (0.85, 0.7, 0.55):
+                if len(_spoken_text(cur).split()) <= cap:
+                    break
+                nxt = shorten_card(cur, int(cap * factor), script_id)
+                if nxt == cur:
+                    break
+                cur = nxt
+            if cur != best:
+                best, best_problems = cur, judge(cur)
         notes = [p_[len("not done: "):] for p_ in best_problems if p_.startswith("not done: ")] + _instruction_misses(instruction, before, best)      # the screen lists only what the SME asked for and did not get; a leftover style note is not shown
         return best, notes
     except Exception as e:                     # the rewrite is already made: a failed check or retry (AI down, over budget) leaves it as it was

@@ -23,6 +23,8 @@ AGENTS: List[Dict[str, str]] = [
      "why": "Short plain text from a few given facts; a wrong word costs nothing because the SME sees the card beside it."},
     {"agent": "outline_assist", "group": "Plan", "role": "Helps the author edit the outline",
      "where": "Outline editor > AI help", "max_tokens": "2000", "model": SONNET, "why": "Edits the outline, so it must match the outliner's quality."},
+    {"agent": "outline_instruction_check", "group": "Plan", "role": "Checks that Regenerate outline did what the author asked",
+     "where": "Outline > Regenerate outline, after the new outline", "max_tokens": "small", "model": HAIKU, "why": 'A yes/no check with a very short answer, so the cheaper model is enough.'},
     {"agent": "writer_card", "group": "Write", "role": "Writes the spoken script of one card",
      "where": "Generate cards, and when a card is revised", "max_tokens": "1500 to 6000 by card", "model": SONNET, "why": 'The text the learner hears. Quality matters most.'},
     {"agent": "writer_section", "group": "Write", "role": "Writes one section of a card",

@@ -2905,7 +2905,7 @@ function askForText({ title, hint, placeholder, okLabel = "Apply" }) {
 async function onOutlineRethink() {
   const feedback = await askForText({
     title: "What should change in this outline?",
-    hint: "Say what to change and what to keep. Your words are applied to the outline you see now: everything you do not mention stays as it is. Leave it empty to get a different structure.",
+    hint: "Say what to change and what to keep. Your words are applied to the outline you see now: everything you do not mention stays as it is, and what you ask for is checked afterwards. Name the card and say what it should become, for example \"replace card 8 with a concept card on …\". Leave it empty to get a different structure.",
     placeholder: "For example: Keep the same example. Make the recursion part more hands-on with one extra worked example. Do not add any card that is not in the agenda.",
     okLabel: "Regenerate outline"
   });
@@ -2921,10 +2921,16 @@ async function onOutlineRethink() {
         revision_feedback: feedback.trim() || null
       })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `the server answered ${res.status}`);
     currentOutlineCards = data.cards || [];
     resetOutlineReview();                       // a new outline is a new draft: it has to be read again
     renderOutlineGate(data);
+    if (Array.isArray(data.instruction_notes) && data.instruction_notes.length) {
+      alert("The outline was regenerated, but not everything you asked for could be done:\n\n- " + data.instruction_notes.join("\n- ") + "\n\nAsk again with a more specific instruction (for example \"replace card 8 with a concept card on …\"), or use that card's own Chat.");
+    }
+  } catch (err) {
+    alert("The outline was not changed. " + (err.message || err));
   } finally {
     hideLoader();
   }
