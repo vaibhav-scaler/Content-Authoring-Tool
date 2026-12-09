@@ -5283,3 +5283,53 @@ body.dark-theme .hp-google-signin { background: #fff; color: #1f2937; }
 #outlineGate { gap: 12px; }
 #outlineGate > #outlineAiNotice, #outlineGate > #outlineSummary, #outlineGate > #outlineTimeCheck, #outlineGate > .ol-overlap { margin: 0 !important; }
 #outlineGate > #outlineTimeCheck .time-check { margin: 0 !important; }
+
+/* the "Add extra card" popup is tall: it scrolls inside the window and is a little wider than the other small dialogs */
+.ask-box.wide { max-width: 680px; width: 92vw; max-height: 90vh; overflow-y: auto; }
+.ask-box.wide .ask-actions { position: sticky; bottom: 0; padding: 10px 0 2px; background: var(--bg-card, var(--bg-primary, #fff)); }
+
+/* the script settings on the class inputs form: a row of ticks or radios */
+.ss-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.ss-checks label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; cursor: pointer; }
+
+/* the Reference material section spans both columns of the form, so it never sits alone in half a row */
+#smeInputsContainer.gen-card > .gen-sec.gen-sec-wide { grid-column: 1 / -1; }
+#smeInputsContainer .gen-sec-wide #referenceUrls { min-height: 120px; }
+
+/* the language, quiz and style choices sit in two columns, so the full-width section has no empty half */
+#scriptSettingsSection .ss-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; row-gap: 4px; align-items: start; }
+#scriptSettingsSection .ss-grid .ss-span { grid-column: 1 / -1; }
+@media (max-width: 800px) { #scriptSettingsSection .ss-grid { grid-template-columns: 1fr; } }
+
+/* more room between the quiz types and between the placement choices: each choice is its own small box */
+#scriptSettingsSection .ss-checks { display: flex; flex-wrap: wrap; gap: 12px 14px; margin-top: 6px; }
+#scriptSettingsSection .ss-checks label { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 8px 14px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px; background: var(--bg-secondary, #f8fafc); font-weight: 500; cursor: pointer; }
+#scriptSettingsSection .ss-checks label:hover { border-color: #0284c7; }
+#scriptSettingsSection .ss-checks label:has(input:checked) { border-color: #0284c7; background: #e8f4fb; }
+#scriptSettingsSection .ss-grid { row-gap: 22px; }
+#scriptSettingsSection .gen-hint { margin-top: 10px; display: block; }
+
+/* Dark blue theme: top bar and buttons only (page colors still follow the Light/Dark toggle) */
+:root { --navy: #0f2a5c; --navy-deep: #0a1f47; --navy-hover: #1a3a78; }
+.app-header { background: var(--navy-deep); border-bottom: 1px solid var(--navy-hover); }
+.app-header .logo-text, .app-header .app-logo-name, .app-header .hdr-clock { color: #fff; }
+.header-right .hdr-btn { background: var(--navy); color: #fff; border-color: #2c4c8f; }
+.header-right .hdr-btn:hover { background: var(--navy-hover); border-color: #4468ad; }
+.header-right .hdr-btn .hdr-badge { color: #cfe0ff; }
+.btn-primary { background: linear-gradient(135deg, var(--navy-hover), var(--navy)); color: #fff; box-shadow: 0 4px 12px rgba(15, 42, 92, 0.35); }
+#adminTabCurriculum .btn-primary, #adminTabCurriculum .tree-main-btn.btn-primary, #adminTabActivities .btn-primary, #adminTabScripts .btn-primary,
+#adminTabUsers .btn-primary, #moDashboardView .btn-primary, #moDashboardView .tree-main-btn.btn-primary, #smeCurriculumDedicatedView .tree-main-btn.btn-primary
+  { background: var(--navy); border-color: var(--navy); color: #fff; }
+#adminTabUsers .btn-primary:hover, #moDashboardView .btn-primary:hover, #adminTabCurriculum .btn-primary:hover { background: var(--navy-hover); border-color: var(--navy-hover); }
+body:not(.dark-theme) .app-header .app-logo { filter: brightness(0) invert(1); }
+
+/* Script settings dialog (opened from the script page) */
+.ask-box .ss-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
+.ask-box .ss-field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 0; }
+.ask-box .ss-grid .ss-field { margin: 0; }
+.ask-box .ss-field > span { font-weight: 600; font-size: 0.9rem; color: var(--text-primary); }
+.ask-box .ss-field select, .ask-box .ss-field input[type="text"] { width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px; font: inherit; background: var(--bg-card, #fff); color: var(--text-primary); }
+.ask-box .ss-checks { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+.ask-box .ss-checks label { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px; background: var(--bg-secondary, #f8fafc); font-weight: 500; cursor: pointer; }
+.ask-box .ss-checks label:has(input:checked) { border-color: #0f2a5c; background: rgba(15, 42, 92, 0.1); }
+@media (max-width: 700px) { .ask-box .ss-grid { grid-template-columns: 1fr; } }

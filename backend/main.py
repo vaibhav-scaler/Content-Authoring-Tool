@@ -77,6 +77,9 @@ def _migrate_module_columns():
             conn.execute(text("ALTER TABLE scripts ADD COLUMN setup_json TEXT"))
         if "share_revoked_at" not in script_cols:
             conn.execute(text("ALTER TABLE scripts ADD COLUMN share_revoked_at DATETIME"))
+        for col, ddl in (("prog_language", "VARCHAR(40)"), ("quiz_types", "TEXT"), ("quiz_placement", "VARCHAR(10)"), ("running_example", "TEXT"), ("explain_style", "VARCHAR(20)")):
+            if col not in script_cols:
+                conn.execute(text(f"ALTER TABLE scripts ADD COLUMN {col} {ddl}"))
         for col, ddl in (("revision_note", "TEXT"), ("revision_by", "VARCHAR(255)"), ("revision_at", "DATETIME"), ("regenerate_pending", "BOOLEAN DEFAULT 0"),
                           ("review_lenses", "TEXT"), ("review_json", "TEXT"), ("review_at", "DATETIME"), ("review_passed", "BOOLEAN"), ("review_score", "FLOAT")):
             if col not in script_cols:
@@ -669,6 +672,16 @@ async def one_ai_job_per_script(request, call_next):
         return await call_next(request)
     finally:
         jobs.finish(key)
+
+
+@app.middleware("http")
+async def always_revalidate_the_page(request, call_next):
+    """The page and its scripts are checked with the server every time (a short "not modified" answer when nothing changed), so a browser never keeps running an old version after an update."""
+    response = await call_next(request)
+    p = request.url.path
+    if request.method == "GET" and not p.startswith("/api/") and (p == "/" or p.endswith((".html", ".js", ".css"))):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.middleware("http")
@@ -2322,6 +2335,7 @@ def initialize_script(payload: ScriptCreateRequest, user_id: Optional[int] = Non
     custom_agendas_json = json.dumps(payload.custom_agendas) if payload.custom_agendas else None
     effective_title = payload.custom_class_title or (cls.title if cls else "Lecture Script")
 
+    chosen = _settings_from_payload(payload)
     script = Script(
         class_id=cls.id,
         duration_minutes=payload.duration_minutes,
@@ -2335,6 +2349,8 @@ def initialize_script(payload: ScriptCreateRequest, user_id: Optional[int] = Non
         previous_script_context=json.dumps(memory),
         custom_agendas=custom_agendas_json,
         custom_class_title=payload.custom_class_title,
+        prog_language=chosen["language"], quiz_types=json.dumps(chosen["quiz_types"]) if chosen["quiz_types"] else None, quiz_placement=chosen["placement"],
+        running_example=chosen["example"], explain_style=chosen["style"],
         review_lenses=json.dumps(_clean_lenses(payload.review_lenses)) if payload.review_lenses else None,      # none picked: the track decides (see _script_lenses)
         user_id=author_user.id if author_user else None,
         sme_name=sme_author_name,
@@ -2461,10 +2477,11 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         outline_data = shape_outline(outline_data, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                      drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
                                      beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                     min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
+                                     min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script), quiz_after=_quiz_after_for(script), running_example=_script_settings.of(script)["example"])
 
     _write_card_summaries(script, outline_data)
     # Save outline JSON to database (stores sections, cards, and running example)
+    _stamp_plan(script, outline_data)
     script.outline_json = json.dumps(outline_data)
     db.commit()
 
@@ -2513,9 +2530,199 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
     )
 
 
+SOFT_EXAMPLE_NOTE = " (the SME's preferred example: use it only where it helps explain an idea, with the same names and data; a card that is clear without an example uses none)"
+
+
+def _soft_example(example: str) -> str:
+    """The running example as the writer is told it: a preference, not a rule to put it in every card."""
+    return f"{example}{SOFT_EXAMPLE_NOTE}"
+
+
+def _example_for_review(script):
+    """The running example the whole-script check measures. None when the SME's example is only a preference: the check would otherwise ask for it in half the cards, which forces it in."""
+    try:
+        o = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return None
+    if not isinstance(o, dict) or o.get("running_example_soft"):
+        return None
+    return o.get("running_example")
+
+
+def _settings_from_payload(payload) -> dict:
+    """The script-wide choices of the request, checked. A value that is not one of the options is a 422 with a sentence the SME can read."""
+    from agents import script_settings as _ss
+    try:
+        return _ss.clean(payload.prog_language, payload.quiz_types, payload.quiz_placement, payload.running_example, payload.explain_style)
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+
+
+def _stamp_plan(script, outline) -> None:
+    """Remember which script settings this outline was planned under, so a later change of the settings can say exactly which cards still carry the old plan."""
+    from agents import script_settings as _ss
+    if isinstance(outline, dict):
+        outline["plan_settings"] = _ss.of(script)
+
+
+def _save_settings(script, st: dict) -> None:
+    script.prog_language = st["language"]
+    script.quiz_types = json.dumps(st["quiz_types"]) if st["quiz_types"] else None
+    script.quiz_placement = st["placement"]
+    script.running_example = st["example"]
+    script.explain_style = st["style"]
+
+
+def _quiz_after_for(script) -> bool:
+    """Do this script's quizzes come after the concept they check? The SME's choice, else the class's own profile (a DSA class: after; the usual class: before)."""
+    from agents import script_settings as _ss
+    chosen = _ss.quiz_after(script)
+    return chosen if chosen is not None else _script_profile(script) == "dsa"
+
+
+class ScriptSettingsUpdate(BaseModel):
+    prog_language: Optional[str] = None
+    quiz_types: Optional[List[str]] = None
+    quiz_placement: Optional[str] = None
+    running_example: Optional[str] = None
+    explain_style: Optional[str] = None
+
+
+@app.put("/api/scripts/{script_id}/settings")
+def update_script_settings(script_id: int, payload: ScriptSettingsUpdate, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Change the script-wide choices (language, quiz types and placement, running example, style) of an existing script. Every later AI action uses them.
+    Cards already written are not rewritten; the reply says how many were written before the change so the SME can redo the ones that matter."""
+    from agents import script_settings as _ss
+    script = db.query(Script).filter(Script.id == script_id).first()
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    before = _ss.of(script)
+    chosen = _settings_from_payload(payload)
+    _save_settings(script, chosen)
+    after = _ss.of(script)
+    written = db.query(ScriptCard).filter(ScriptCard.script_id == script_id).count()
+    changed = before != after
+    if changed:
+        db.commit()
+    note = None
+    if changed and written:
+        note = f"Saved. {written} card{'s were' if written != 1 else ' was'} written before this change and {'are' if written != 1 else 'is'} not rewritten. Cards you write or make again from now on follow the new settings."
+    elif changed:
+        note = "Saved. The outline and every card from now on follow the new settings."
+    reset = _reset_outline_example(script, before, after) if changed else False
+    if reset:
+        db.commit()
+    stale = _plan_made_under_old_settings(script, before, after, written) if changed else None
+    if reset:
+        note = (note or "Saved.") + " The outline's running example and its shared example data were reset, so the cards you write next use your new choice (written cards keep theirs)."
+    if stale:
+        note = (note or "Saved.") + " " + stale
+    clash = _agenda_language_clash(script)
+    if clash and changed:
+        note = (note or "Saved.") + " " + clash
+    return {"settings": after, "changed": changed, "cards_written_before": written if changed else 0, "message": note or "Nothing changed.", "plan_note": stale}
+
+def _agenda_language_clash(script) -> Optional[str]:
+    """The class's agenda items are the curriculum's own words. When one names a programming language other than the one chosen in the script settings (or a feature only that
+    language has, such as Java's Scanner), say so plainly, so the SME changes the agenda items to match instead of getting cards in one language under an agenda in another."""
+    import re
+    from agents import script_settings as _ss
+    chosen = _ss.of(script)["language"]
+    if not chosen or chosen in ("none", "pseudocode"):
+        return None
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return None
+    items = []
+    for _sid, c in (_outline_card_list(outline) if isinstance(outline, dict) and outline.get("sections") else []):
+        items += [str(a) for a in (c.get("agenda_items") or [])]
+    items = list(dict.fromkeys(items))
+    words = {"python": r"python", "java": r"java(?!script)|scanner|jdk", "javascript": r"javascript", "typescript": r"typescript", "c": r"(?<![\w+#])c(?![\w+#])language",
+             "cpp": r"c\+\+", "csharp": r"c#", "go": r"golang", "rust": r"rust", "kotlin": r"kotlin", "swift": r"swift", "ruby": r"ruby", "php": r"php", "sql": r"\bsql\b"}
+    hits = {}
+    for lang, rx in words.items():
+        if lang == chosen:
+            continue
+        for a in items:
+            if re.search(rx, a, re.I):
+                hits.setdefault(lang, []).append(a)
+    if not hits:
+        return None
+    label = dict(_ss.LANGUAGES)
+    lang, found = next(iter(hits.items()))
+    return (f"Agenda check: you chose {label.get(chosen, chosen)}, but the agenda items still name {label.get(lang, lang)} (for example \"{found[0]}\"). "
+            "Change those agenda items in the outline to match your language before you write more cards, or the new cards will not agree with the agenda.")
+
+
+def _card_own_note(*cards) -> str:
+    """Regenerating a part of a card (its quiz, animation, image, or a chat change) follows the card, not today's script settings: a card written in Java keeps getting Java parts even after the SME
+    changes the script's language. The first of these cards that carries code names the language; the card's text and example are the ones to use. Empty when none of them has code."""
+    from agents import script_settings as _ss
+    from agents.code_runner import normalise_language
+    for c in cards:
+        if c is not None and (c.code_snippet or c.code_language):
+            lang = normalise_language(c.code_language, c.code_snippet or "")
+            if lang:
+                name = dict(_ss.LANGUAGES).get(lang, lang)
+                return (f"FOLLOW THE CARD, NOT THE SCRIPT SETTINGS: this card is written in {name}, with its own names and example. Use {name}, the card's own code and its own example. "
+                        "If any setting above names another programming language or running example, ignore that part for this card (the quiz kinds and the explanation style still apply).")
+    return ""
+
+
+def _reset_outline_example(script, before: dict, after: dict) -> bool:
+    """The outline keeps its own copy of the running example and one shared example dataset (made around that example, in that language), and the writer reads those two, not the script's
+    setting. After the SME changes the language or the example they are reset here: the example is the new one and the dataset is made again, from the new choices, when the next card is written."""
+    if before.get("language") == after.get("language") and before.get("example") == after.get("example"):
+        return False
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return False
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return False
+    outline.setdefault("plan_settings", before)                                    # an older outline: the plan was made under what the settings were before this change
+    if after.get("example"):
+        outline["running_example"], outline["running_example_soft"] = after["example"], True
+    outline.pop("shared_data", None)
+    script.outline_json = json.dumps(outline)
+    return True
+
+
+def _plan_made_under_old_settings(script, before: dict, after: dict, written: int) -> Optional[str]:
+    """The cards not written yet keep the plan made under the settings the outline was drafted with (a note that names a language, a quiz planned before or after its concept). Said plainly
+    when the settings now differ from those, so the script does not come out in one language with a plan for another. Nothing is said after the SME changes back to the planned settings."""
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return None
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    waiting = planned[written:] if written < len(planned) else []
+    base = (outline.get("plan_settings") if isinstance(outline, dict) else None) or before
+    shaped = [k for k in ("language", "placement", "quiz_types", "example") if base.get(k) != after.get(k)]
+    if not waiting or not shaped:
+        return None
+    names = {"language": "the programming language", "placement": "where quizzes sit", "quiz_types": "the quiz types", "example": "the running example"}
+    what = ", ".join(names[k] for k in shaped)
+    first, last = written + 1, len(planned)
+    return (f"Cards {first} to {last} are not written yet and were planned with different settings ({what}), so their plan notes may still name the old choice. "
+            "Read their notes in the outline and change any that no longer fit before you write them.")
+
+
+@app.get("/api/script-settings/options")
+def script_settings_options() -> dict:
+    """What the class inputs form offers for the script-wide choices. The page draws the form from this, so the lists are defined in one place."""
+    from agents import script_settings as _ss
+    return _ss.options()
+
+
 def _resources_with_feedback(script) -> Optional[str]:
     """The SME's reference material, plus what the Module Owner asked to change while the script is being revised, so the outline and the cards answer it."""
+    from agents import script_settings as _ss
     base = script.additional_resources
+    block = _ss.prompt_block(script)
+    if block:
+        base = ((base or "").rstrip() + "\n\n" + block).strip()                     # the SME's script-wide choices go to the outline, the writer and every card
     if script.revision_note and script.status != "GTG":
         ask = (f"\n\nMODULE OWNER FEEDBACK ON THE PREVIOUS VERSION (this version must fix every point; do not repeat the problem):\n{script.revision_note.strip()}")
         return ((base or "").rstrip() + ask).strip()
@@ -2726,6 +2933,47 @@ def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     if _untimed_agenda(script):
         return [{**t, "untimed": True} for t in timing]
     return with_class_segments(cards, timing) if whole_class else timing
+
+
+
+def _second_try_if_broken(sec_out: dict, spec: dict, write_again, block) -> dict:
+    """The writer's card is checked before it is saved (agents/card_guard.py). When it broke a fixable rule the writer is asked once more, told what to fix, and the answer with fewer
+    problems is kept. Does nothing in mock mode or when the first answer is clean."""
+    from agents import card_guard
+    try:
+        lead = (sec_out.get("cards") or [None])[0]
+        if isinstance(lead, dict) and isinstance(lead.get("body_markdown"), str):
+            lead["body_markdown"] = card_guard.trim_stray_lead(lead["body_markdown"])
+    except Exception:
+        pass
+    if os.getenv("EXECUTION_MODE", "hybrid") == "mock" or not llm_configured():
+        return sec_out
+    try:
+        first = (sec_out.get("cards") or [None])[0]
+        if not isinstance(first, dict):
+            return sec_out
+        bad = card_guard.problems(first, spec)
+        if not bad:
+            return sec_out
+        again = write_again(block, card_guard.fix_note(bad))
+        second = (again.get("cards") or [None])[0]
+        if isinstance(second, dict) and len(card_guard.problems(second, spec)) < len(bad):
+            second["card_id"] = spec.get("card_id")
+            return again
+    except LLMUnavailable:
+        raise
+    except Exception as e:
+        print(f"The second try of a card was skipped ({e}).")
+    return sec_out
+
+
+
+def _quiz_off_topic(quiz: dict, topic: set) -> bool:
+    """A quiz must be about what the class just taught: its question and options share at least two word stems with the topic (the card's title, agenda items, plan note and the terms the cards just
+    before it put in bold). Judged only when the topic has words enough to judge."""
+    from agents.relevance import off_topic
+    text = " ".join([str(quiz.get("question") or "")] + [str(o) for o in (quiz.get("options") or [])])
+    return off_topic(text, topic, need=2, min_topic=6)
 
 
 def _write_card_summaries(script, outline_data) -> None:
@@ -2958,7 +3206,8 @@ def repair_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         outline = shape_outline(outline, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                 drop_note=not _program_opening(script), first_of_module=first, previous_module=prev, earlier_class=_earlier_title(script, db),
                                 beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                min_animations=min_animations_for(_track_name(script)), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
+                                min_animations=min_animations_for(_track_name(script)), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script), quiz_after=_quiz_after_for(script), running_example=_script_settings.of(script)["example"])
+        _stamp_plan(script, outline)
         script.outline_json = json.dumps(outline)
         db.commit()
     return get_script_outline(script_id, _actor, db)
@@ -2997,34 +3246,311 @@ def _finish_card_edit(script, outline: dict, pinned: list, db) -> None:
     db.commit()
 
 
-@app.post("/api/scripts/{script_id}/outline/cards", response_model=OutlineResponse)
-def add_outline_card(script_id: int, payload: OutlineCardAddRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
-    """The SME adds a card of their own to the outline, where they want it. No AI call: the minutes of the other cards give way so the class still adds up."""
-    script, outline = _outline_for_edit(script_id, db)
-    from agents.outliner import add_card
+from agents import card_fields as _card_fields
+from agents import script_settings as _script_settings
+NOTE_KINDS = _card_fields.NOTE_KINDS
+_LEVELS_OK = ("beginner", "advanced")
+
+
+@app.get("/api/outline/card-kinds")
+def outline_card_kinds() -> dict:
+    """The kinds of card an SME can add to the outline and the questions each one asks. The page draws its form from this, so a question is changed in one place."""
+    return {k: {"label": v["label"], "teaching": v["teaching"], "minutes": v["minutes"], "covers_label": v["covers_label"], "covers_placeholder": v["covers_placeholder"], "fields": v["fields"]}
+            for k, v in _card_fields.KINDS.items()}
+
+
+def _clean_add_request(script, outline: dict, payload) -> dict:
+    """The SME's few answers, checked and tidied, with the place the card goes: where, the kind, the agenda item, the minutes, the level and the instruction (what the card should cover). The title is
+    the SME's own when they typed one; otherwise the AI names the card. Raises 422 with a sentence the SME can read."""
+    from agents.outliner import _cards_in_order
     agendas = [a for a in _script_scope(script)[1] if str(a).strip()]
+    kind = (payload.card_type or "concept").strip().lower()
+    if kind not in _card_fields.KINDS:
+        raise HTTPException(status_code=422, detail="A new card can be a concept, walkthrough, problem, quiz, announcement, instructor note or custom section.")
+    where = str(payload.position or "after").strip().lower()
+    if where not in ("before", "after"):
+        raise HTTPException(status_code=422, detail="Choose before or after.")
+    title = re.sub(r"\s+", " ", payload.title or "").strip()
+    learn = re.sub(r"[ \t]+", " ", (payload.learn or "")).strip()
+    note_kind = kind in NOTE_KINDS
+    if note_kind and (not learn or not title):
+        raise HTTPException(status_code=422, detail="Give the card a title and write what it says." if not title and not learn else ("Give the card a title." if not title else "Write what it says."))
+    if not note_kind and len(learn.split()) < 3:
+        raise HTTPException(status_code=422, detail="Say what this card should cover, in at least one clear sentence.")
+    if len(learn) > 1500:
+        raise HTTPException(status_code=422, detail="Keep it under 1500 characters.")
+    details = _card_fields.clean_details(kind, payload.details)
     item = (payload.agenda_item or "").strip() or None
     if item and item not in agendas:
-        raise HTTPException(status_code=422, detail="Pick one of this class's agenda items, or none.")
+        raise HTTPException(status_code=422, detail="Pick one of this class's agenda items.")
+    level = (payload.level or "").strip().lower() or None
+    if level and level not in _LEVELS_OK:
+        raise HTTPException(status_code=422, detail="Level can be beginner or advanced.")
+    lo, hi, _default = _card_fields.KINDS[kind]["minutes"]
+    return _apply_derived({"kind": kind, "note_kind": note_kind, "after": int(payload.after_card_index) - (1 if where == "before" else 0), "title": title, "learn": learn,
+                           "item": None if note_kind else item, "extra": False, "level": None if note_kind else level, "details": details,
+                           "code": False, "image_kind": None, "image_note": "", "minutes": float(payload.minutes or _default), "cards": _cards_in_order(outline)})
+
+
+def _plain_plan_note(req: dict) -> str:
+    """The plan note made only from the SME's own words: the AI is not needed, and nothing is added that the SME did not say."""
+    return _card_fields.plain_note(req["kind"], req["learn"], req["details"])
+
+
+def _apply_derived(req: dict) -> dict:
+    """What follows from the details: whether the card carries code, and the image to plan."""
+    d = req["details"]
+    req["code"] = d.get("code") == "yes"
+    req["image_kind"] = d.get("image") if d.get("image") in ("diagram", "image", "animation") else None
+    req["image_note"] = d.get("imagenote", "")
+    return req
+
+
+def _fallback_title(req: dict) -> str:
+    first = re.sub(r"\s+", " ", req["learn"]).strip()
+    return (first[:70].rstrip(" ,.;:") + ("..." if len(first) > 70 else "")).strip() or "New card"
+
+
+def _compose_card(script, req: dict) -> tuple:
+    """(title, plan note, what is missing or None, info, details, agenda item). One AI request turns the SME's instruction into the whole outline card: its title (unless the SME typed one), its plan note and the details a
+    card of this kind needs (the sample input, the steps, the code language, the image and so on). It may use only the instruction, the class and the cards around the new one, leaves a detail empty when they do not
+    support it, and never invents a date, a name or a fact. The SME's title, agenda item, level and minutes are never changed. A note kind is the SME's own text: no AI. With the AI off, the SME's words are the plan."""
+    title = req["title"] or _fallback_title(req)
+    plain = _plain_plan_note(req)
+    if req["note_kind"]:
+        return title, plain, None, [], {}, None
+    if not (llm_configured() and os.getenv("EXECUTION_MODE", "hybrid") != "mock"):
+        return title, plain, None, ["The AI is off, so the card was made from your words, as you wrote them."], {}, req["item"]
+    cards, after = req["cards"], req["after"]
+    before = cards[after - 1] if 1 <= after <= len(cards) else {}
+    nxt = cards[after] if after < len(cards) else {}
+    fields = _card_fields.suggest_fields(req["kind"])
+    spec = "\n".join(f'- "{f["key"]}": {f["label"]}' + (" (one of: " + ", ".join(o[0] for o in f["options"]) + ")" if f["type"] == "select" else " (short text)") for f in fields)
+    prompt = ("You write ONE new card of a live class outline from what the SME asked for. The SME has decided where it goes, what kind it is, its agenda item, its minutes and its level.\n"
+              f"CLASS: {_script_scope(script)[0]}\nKIND OF CARD: {_card_fields.KINDS[req['kind']]['label']}, {req['minutes']:g} minutes, level {req['level'] or 'as the cards around it'}.\n" +
+              (f"AGENDA ITEM: {req['item']}\n" if req["item"] else f"THE CLASS'S AGENDA ITEMS: {json.dumps([a for a in _script_scope(script)[1] if str(a).strip()], ensure_ascii=False)}\n") +
+              f"THE CARD BEFORE IT: {before.get('title') or '(none)'}\nTHE CARD AFTER IT: {nxt.get('title') or '(none)'}\n"
+              + (f"TITLE (the SME's own, keep it exactly): {req['title']}\n" if req["title"] else "") +
+              f"WHAT THE SME WANTS THE CARD TO COVER: {req['learn']}\n" +
+              (_script_settings.prompt_block(script) + "\n" if _script_settings.prompt_block(script) else "") + "\n"
+              "Write: " + ("" if req["title"] else "a short plain title (at most 12 words); ") + ("" if req["item"] else "which agenda item the card serves (copy one exactly from the list, or null if none fits); ") + "a plan note of one to three short sentences in simple English saying what the card will teach or ask and how; and these details, briefly "
+              f"and realistically:\n{spec}\n"
+              "Rules: use ONLY what the SME asked for, the class and the neighbouring cards. Do not add a topic, an example, a number or a fact they did not give, and do not add a comparison, a second example, an "
+              "extra step or a 'better way': if the SME's instruction is short, the plan note is short. Give an empty string for a detail their words do not "
+              "support, and never invent a date, a name or a fact. For a choice, answer with one of the listed values. If what the SME gave is too thin to plan a real card, set plan_note to null and say in `missing` what "
+              "the card should cover.\n"
+              'Return ONLY JSON: {"title": string, "agenda_item": string or null, "plan_note": string or null, "missing": string or null, "details": {"<key>": "<value>"}}')
     try:
-        card = add_card(outline, payload.after_card_index, payload.title, payload.card_type, payload.minutes, item)
+        got = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1000, temperature=0.2, agent="outline_assist", script_id=script.id)
+    except LLMUnavailable:
+        raise
+    except Exception as e:
+        print(f"Card by the AI failed ({str(e)[:100]})")
+        return title, plain, None, ["The AI did not answer, so the card was made from your words, as you wrote them."], {}, req["item"]
+    if not isinstance(got, dict):
+        return title, plain, None, ["The AI did not answer clearly, so the card was made from your words, as you wrote them."], {}, req["item"]
+    note = re.sub(r"\s+", " ", str(got.get("plan_note") or "")).strip()
+    if not note:
+        return title, plain, (str(got.get("missing") or "").strip()[:300] or "Add a little more about what this card should cover."), [], {}, req["item"]
+    picked = str(got.get("agenda_item") or "").strip()
+    chosen = req["item"] or (picked if picked in _script_scope(script)[1] else None)             # the AI may pick only one of the class's own agenda items
+    named = req["title"] or re.sub(r"\s+", " ", str(got.get("title") or "")).strip()[:140] or title
+    return named, note[:500], None, [], _card_fields.clean_suggestions(req["kind"], got.get("details")), chosen
+
+
+def _title_words(text: str) -> set:
+    from agents.rule_checker import words
+    return {w for w in words(text or "") if len(w) > 2}
+
+
+def _find_overlaps(script, outline: dict, req: dict, plan_note: str) -> list:
+    """What the new card would repeat, found BEFORE it is added, as [{"kind": "card"|"class", "card_index"|"number", "title", "reason"}]: (1) a card with almost the same title, (2) a later or an earlier class
+    of the module that teaches this (the word check), and (3) one small AI request comparing the new card with the summary of every existing card and the agenda of the other classes, which catches the same ground
+    in different words. Another card for the same agenda item is NOT a repeat by itself: an agenda item often has several cards (a concept, a walkthrough, a quiz), so it is only mentioned after the add.
+    A note kind (announcement, note, custom) is not checked. Reads only."""
+    import copy
+    from sqlalchemy.orm import object_session
+    from agents.outliner import _cards_in_order, add_card, card_is_protected
+    if req["note_kind"]:
+        return []
+    cards = req["cards"]
+    found, seen = [], set()
+
+    def add_found(f):
+        key = (f["kind"], f.get("card_index") or f.get("number"))
+        if key not in seen and len(found) < 4:
+            seen.add(key); found.append(f)
+    mine = _title_words(req["title"])
+    for n, c in enumerate(cards, 1):
+        if card_is_protected(c, cards[:n - 1]) or c.get("card_type") in ("welcome", "agenda", "faq", "recap"):
+            continue
+        theirs = _title_words(c.get("title"))
+        if len(mine & theirs) >= 2 and len(mine & theirs) / max(1, len(mine | theirs)) >= 0.6:
+            add_found({"kind": "card", "card_index": n, "title": c.get("title"), "reason": "Its title is almost the same as the new card's."})
+    try:
+        temp = copy.deepcopy(outline)
+        new = add_card(temp, req["after"], req["title"], req["kind"], req["minutes"], req["item"])
+        new["teaching_shape_note"] = req["learn"]
+        for f in _outline_overlaps(script, temp):
+            if f.get("card_title") == req["title"] and f.get("kind") in ("upcoming", "past") and f.get("class_number"):
+                add_found({"kind": "class", "number": f["class_number"], "title": f.get("class_title"), "reason": f["note"]})
+    except ValueError:
+        pass
+    if llm_configured() and os.getenv("EXECUTION_MODE", "hybrid") != "mock":
+        existing = [(n, c) for n, c in enumerate(cards, 1) if c.get("card_type") in ("concept", "problem", "walkthrough", "quiz")]
+        lines = [f'{n}. [{c.get("card_type")}] {c.get("title")}: {(_card_description(outline, c) or c.get("teaching_shape_note") or "")[:220]}' for n, c in existing][:40]
+        classes = _continuity_context(script, object_session(script))
+        other = [f'Class {u["number"]} "{u["title"]}": {"; ".join(u["items"][:6])}' for u in classes.get("upcoming", []) if u.get("items")][:10]
+        prompt = (f"A teacher is adding ONE new card to a lecture outline. Does it repeat something already planned?\nNEW CARD: [{req['kind']}] {req['title']}\nWHAT IT COVERS: {req['learn']}\nITS PLAN: {plan_note}\n\n"
+                  "EXISTING CARDS (number. [type] title: what it covers):\n" + "\n".join(lines) + ("\n\nLATER CLASSES OF THE SAME MODULE (they teach these topics, so this class must not):\n" + "\n".join(other) if other else "") +
+                  "\n\nFlag an existing card only when the new card would teach mostly the SAME points as it: set same_points to true only then. A related card that takes a different angle, goes deeper or covers more "
+                  "is NOT overlap: set same_points to false for it, or leave it out. Flag a later class only when the new card teaches a topic listed for it. Give at most 3 flags, each with a reason of at most 20 words.\n"
+                  'Return ONLY JSON: {"cards": [{"card_index": number, "same_points": true or false, "reason": string}], "classes": [{"number": number, "same_points": true or false, "reason": string}]}')
+        try:
+            got = _check_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=500, temperature=0.0, agent="outline_overlap_check", script_id=script.id)
+        except Exception as e:                     # the check is extra: when it cannot run the card is added as before
+            print(f"Overlap check skipped: {str(e)[:100]}")
+            got = None
+        if isinstance(got, dict):
+            by_index = {n: c for n, c in existing}
+            weak = re.compile(r"goes? deeper|different angle|different focus|differs? from|more in.?depth|takes? a different", re.I)       # a reason that admits a difference is not a repeat
+            for f in got.get("cards") or []:
+                n = f.get("card_index") if isinstance(f, dict) else None
+                if isinstance(n, int) and n in by_index and f.get("same_points") is True and str(f.get("reason") or "").strip() and not weak.search(str(f["reason"])):
+                    add_found({"kind": "card", "card_index": n, "title": by_index[n].get("title"), "reason": str(f["reason"]).strip()[:200]})
+            numbers = {u["number"]: u for u in classes.get("upcoming", [])}
+            for f in got.get("classes") or []:
+                n = f.get("number") if isinstance(f, dict) else None
+                if isinstance(n, int) and n in numbers and f.get("same_points") is True and str(f.get("reason") or "").strip() and not weak.search(str(f["reason"])):
+                    add_found({"kind": "class", "number": n, "title": numbers[n].get("title"), "reason": str(f["reason"]).strip()[:200]})
+    return found
+
+
+@app.post("/api/scripts/{script_id}/outline/cards", response_model=OutlineResponse)
+def add_outline_card(script_id: int, payload: OutlineCardAddRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """The SME adds a card to the outline, before or after the card they pick, by saying what it should cover. The AI writes the whole outline card from that (its title, plan note and details) and it is
+    added at once; the SME's agenda item, level and minutes are kept. The other cards are NOT trimmed: the class may now be over its length, and the time message says by how much. Changes after that are made
+    on the card itself (Edit, Chat, Delete)."""
+    bind_usage_script(script_id)
+    script, outline = _outline_for_edit(script_id, db)
+    from agents.outliner import add_card, refresh_plan, _cards_in_order
+    from agents.image_gen import images_enabled
+    req = _clean_add_request(script, outline, payload)
+    if req["kind"] == "quiz" and not req["item"]:                 # a quiz checks the card it follows: it takes that card's agenda item, not one the AI matches by a word like "Quizzes"
+        before_cards = req["cards"][:max(0, req["after"])]
+        prev = next((c for c in reversed(before_cards) if c.get("card_type") in ("concept", "problem", "walkthrough") and (c.get("agenda_items") or [])), None)
+        if prev:
+            req["item"] = str(prev["agenda_items"][0])
+    note = (payload.plan_note or "").strip()
+    title, info = req["title"] or _fallback_title(req), []
+    if not note:
+        title, note, missing, info, drafted, chosen = _compose_card(script, req)
+        if missing:
+            raise HTTPException(status_code=422, detail=missing)
+        req["item"] = chosen
+        if not chosen and not req["note_kind"]:
+            info = info + ["No agenda item fitted this card, so it is not tied to one. You can change that by editing the card."]
+        for k, v in drafted.items():
+            if not req["details"].get(k) or req["details"].get(k) in ("no", "none", "any"):
+                req["details"][k] = v
+        _apply_derived(req)
+    req["title"] = title
+    if payload.merge_into:                                         # the SME chose to put the new points on an existing card instead of adding one
+        target = next((c for n, c in enumerate(req["cards"], 1) if n == int(payload.merge_into)), None)
+        if target is None or target.get("card_type") not in ("concept", "problem", "walkthrough"):
+            raise HTTPException(status_code=422, detail="The new points can only be added to a concept, problem or walkthrough card.")
+        target["teaching_shape_note"] = ((target.get("teaching_shape_note") or "").rstrip(" .") + ". Also cover: " + re.sub(r"\s+", " ", note).strip())[:700]
+        extra = list((target.get("sme_inputs") or {}).get("also_covers") or []) + [req["learn"]]
+        target["sme_inputs"] = {**(target.get("sme_inputs") or {}), "also_covers": extra[-5:]}
+        _write_card_summaries(script, outline)
+        script.outline_json = json.dumps(outline)
+        db.commit()
+        resp = get_script_outline(script_id, _actor, db)
+        resp.edit_notes = [f'Added the new points to Card {payload.merge_into} "{target.get("title")}". No new card was added, and its minutes are unchanged.']
+        return resp
+    if not payload.confirm_overlap:                                # look for a repeat BEFORE anything is added; the SME decides what to do with it
+        found = _find_overlaps(script, outline, req, note)
+        if found:
+            raise HTTPException(status_code=409, detail={"overlaps": found, "draft": {"title": title, "plan_note": note, "details": {k: v for k, v in req["details"].items() if v}, "agenda_item": req["item"]}})
+    try:
+        card = add_card(outline, req["after"], title, req["kind"], req["minutes"], req["item"])
     except ValueError as err:
-        raise HTTPException(status_code=422, detail=str(err))
-    _finish_card_edit(script, outline, [card], db)
-    return get_script_outline(script_id, _actor, db)
+        raise HTTPException(status_code=422, detail=err.args[0] if err.args else "Could not add the card.")
+    card["teaching_shape_note"] = (f"Added by the SME: {card['title']}. " + re.sub(r"\s+", " ", note))[:700]
+    card["sme_inputs"] = {"kind": req["kind"], "covers": req["learn"], **{k: v for k, v in req["details"].items() if v}}          # the writer is given these when it writes the card
+    if req["level"] and not req["note_kind"]:
+        card["level"] = card["sme_level"] = req["level"]
+    card["has_code"] = bool(req["code"])
+    if req["image_kind"] and not req["note_kind"]:
+        kind_ = "diagram" if (req["image_kind"] == "image" and not images_enabled()) else req["image_kind"]
+        taken = {str(v.get("visual_id")) for v in (outline.get("visual_cards") or [])}
+        n = 1
+        while f"V{n:02d}" in taken:
+            n += 1
+        vid = f"V{n:02d}"
+        prompt = req["image_note"] or f"Show the main idea of \"{card['title']}\"."
+        outline.setdefault("visual_cards", []).append({"visual_id": vid, "parent_card_id": card["card_id"], "kind": kind_, "title": prompt[:70], "prompt": prompt[:400], "elements": [],
+                                                       "serves_agenda_items": [req["item"]] if req["item"] else [], "serves_outcomes": [], "status": "planned"})
+        card["visuals_planned"] = [vid]
+    outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in _cards_in_order(outline))
+    refresh_plan(outline)
+    _write_card_summaries(script, outline)
+    script.outline_json = json.dumps(outline)
+    db.commit()
+    others = [f'Card {n} "{c.get("title")}"' for n, c in enumerate(_cards_in_order(outline), 1)
+              if c is not card and req["item"] and req["item"] in (c.get("agenda_items") or []) and c.get("card_type") in ("concept", "problem", "walkthrough")][:3]
+    resp = get_script_outline(script_id, _actor, db)
+    resp.edit_notes = info + [f'Added "{card["title"]}" ({round(int(card["duration_sec"]) / 60.0, 1)} min). The other cards were not changed.'] + \
+        ([f'Other cards for the same agenda item: {", ".join(others)}.'] if others else [])
+    return resp
+
+
+@app.get("/api/scripts/{script_id}/outline/cards/{card_index}/delete-preview")
+def outline_delete_preview(script_id: int, card_index: int, _actor: User = Depends(script_guard(False)), db: Session = Depends(get_db)):
+    """What deleting this outline card would also take with it, and which agenda items would be left without a teaching card, so the screen can warn before anything is deleted."""
+    script = db.query(Script).filter(Script.id == script_id).first()
+    if not script or not script.outline_json:
+        raise HTTPException(status_code=404, detail="No outline found for this script")
+    outline = json.loads(script.outline_json)
+    from agents.outliner import _cards_in_order, card_is_protected, related_cards, uncovered_after
+    cards = _cards_in_order(outline)
+    if not 1 <= card_index <= len(cards):
+        raise HTTPException(status_code=404, detail="That card is not in the outline.")
+    card = cards[card_index - 1]
+    related = related_cards(outline, card_index)
+    agendas = [a for a in _script_scope(script)[1] if str(a).strip()]
+    planned = [v for v in (outline.get("visual_cards") or []) if v.get("parent_card_id") == card.get("card_id")]
+    return {"card_index": card_index, "title": card.get("title"), "protected": card_is_protected(card, cards[:card_index - 1]), "related": related,
+            "images": [{"visual_id": v.get("visual_id"), "title": v.get("title")} for v in planned],
+            "uncovered_agenda_items": uncovered_after(outline, [card_index] + [r["card_index"] for r in related], agendas)}
 
 
 @app.delete("/api/scripts/{script_id}/outline/cards/{card_index}", response_model=OutlineResponse)
-def delete_outline_card(script_id: int, card_index: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
-    """The SME deletes a card from the outline. No AI call: its minutes go to the other cards, and the checks say if an agenda item or outcome is left without a card."""
+def delete_outline_card(script_id: int, card_index: int, with_related: bool = False, rebalance: bool = True, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """The SME deletes a card from the outline. With `with_related`, the quiz cards that test only this card go too. No AI call: the freed minutes go to the other cards, and the checks say if an
+    agenda item or outcome is left without a card."""
     script, outline = _outline_for_edit(script_id, db)
-    from agents.outliner import delete_card
+    from agents.outliner import delete_card, related_cards
+    gone = [{"card_index": card_index}]
+    if with_related:
+        gone += related_cards(outline, card_index)
+    removed = []
     try:
-        delete_card(outline, card_index)
+        for r in sorted(gone, key=lambda x: -x["card_index"]):                 # the highest number first, so the numbers of the others do not move
+            removed.append(delete_card(outline, r["card_index"]).get("title"))
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err))
-    _finish_card_edit(script, outline, [], db)
-    return get_script_outline(script_id, _actor, db)
+    if rebalance:
+        _finish_card_edit(script, outline, [], db)
+    else:                                                          # an Undo of an add: the other cards were never changed, so they are not changed now either
+        from agents.outliner import refresh_plan, _cards_in_order
+        outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in _cards_in_order(outline))
+        refresh_plan(outline)
+        script.outline_json = json.dumps(outline)
+        db.commit()
+    resp = get_script_outline(script_id, _actor, db)
+    resp.edit_notes = ["Deleted: " + "; ".join(f'"{t}"' for t in reversed(removed)) + ". Their minutes went to the other cards."]
+    return resp
 
 
 @app.post("/api/scripts/{script_id}/cards")
@@ -3226,7 +3752,9 @@ def _save_flat_edits(script, modified_cards):
     if isinstance(current, dict) and current.get("sections"):
         from agents.outliner import finalize_plan
         before = copy.deepcopy(current)
-        edited = finalize_plan(apply_flat_edits(current, edits), script.content_mix_beginner, script.code_ratio, reorder=not script.cards, agendas=_script_scope(script)[1])
+        from agents.outliner import quiz_placement
+        with quiz_placement(_quiz_after_for(script)):
+            edited = finalize_plan(apply_flat_edits(current, edits), script.content_mix_beginner, script.code_ratio, reorder=not script.cards, agendas=_script_scope(script)[1])
         _rebalance_total(edited, int(script.duration_minutes), pinned=_changed_minutes(before, edited))
         _write_card_summaries(script, edited)
         script.outline_json = json.dumps(edited)
@@ -3430,7 +3958,7 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
                 planned = shape_outline(planned, _script_scope(script)[1], int(script.duration_minutes), program_opening=_program_opening(script),
                                         drop_note=not _program_opening(script), first_of_module=_first, previous_module=_prev_mod, earlier_class=_earlier_title(script, db),
                                         beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio, kit_topics=_opening_kit_topics(script),
-                                        min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script))
+                                        min_animations=min_animations_for(trk_name), class_title=_script_scope(script)[0], outcomes=_script_scope(script)[2], profile=_script_profile(script), quiz_after=_quiz_after_for(script), running_example=_script_settings.of(script)["example"])
             return planned
 
         typed = (payload.revision_feedback or "").strip()
@@ -3446,6 +3974,7 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
         if isinstance(outline_data, dict) and outline_data.get("sections") and typed:
             outline_data["sme_feedback"] = (((_old_outline or {}).get("sme_feedback") if isinstance(_old_outline, dict) else None) or [])[-4:] + [typed]       # remembered, so the next ReThink keeps honouring what was already asked
         _write_card_summaries(script, outline_data)
+        _stamp_plan(script, outline_data)
         script.outline_json = json.dumps(outline_data)
         db.commit()
 
@@ -3541,6 +4070,7 @@ def outline_card_assist(
     # Apply inline assist with Claude
     execution_mode = os.getenv("EXECUTION_MODE", "hybrid")
     local_done = local_why = None
+    title_before = target_card.get("title")
 
     if llm_configured() and execution_mode != "mock":
         try:
@@ -3554,10 +4084,11 @@ CARD TO REVISE:
 
 SME DIRECTIVE:
 {payload.user_prompt}
-
+{(chr(10) + _script_settings.prompt_block(script) + chr(10)) if _script_settings.prompt_block(script) else ""}
 RULES:
 - Keep duration inside the range for the card type: {_assist_ranges()}.
 - Everyday daily-life analogies only (UPI, WhatsApp, train booking, food delivery).
+- If the directive changes what the card is about or its title, change teaching_shape_note to match, so the title and the plan note always describe the same thing. Never leave the note about a different topic.
 - Return ONLY valid JSON representing the updated card object.
 """
             raw = call_llm_chat(messages=[{"role": "user", "content": prompt}], max_tokens=2000, agent="outline_assist")
@@ -3591,6 +4122,11 @@ RULES:
         got = round(int(target_card.get("duration_sec") or 0) / 60.0, 1)
         info.append(f"This card now takes {_fmt_minutes(got)}; the other cards took the difference, so the class is still {_fmt_minutes(script.duration_minutes)}." if abs(got - asked_minutes) < 0.05
                     else f"{_fmt_minutes(asked_minutes)} is outside what this kind of card can take, so it was set to {_fmt_minutes(got)}; the other cards took the difference.")
+    if target_card.get("title") != title_before and str(target_card.get("card_type") or "").lower() in ("concept", "walkthrough", "problem", "faq"):
+        from agents.card_guard import title_vs_plan
+        mismatch = title_vs_plan(target_card.get("title") or "", target_card.get("teaching_shape_note") or "", target_card.get("agenda_items") or [])
+        if mismatch:
+            info.append(mismatch)
     return {"status": "SUCCESS", "message": "Card updated successfully", "updated_card": target_card, "info": info}
 
 
@@ -3774,7 +4310,9 @@ def generate_section(
     outline_raw = json.loads(script.outline_json)
     if isinstance(outline_raw, dict) and outline_raw.get("sections") and any("has_code" not in c for _s, c in _outline_card_list(outline_raw)):
         from agents.outliner import finalize_plan          # an outline made before the plan existed gets its levels and code plan now
-        outline_raw = finalize_plan(outline_raw, script.content_mix_beginner, script.code_ratio, reorder=not script.cards, agendas=_script_scope(script)[1], target_minutes=int(script.duration_minutes), kit_topics=_opening_kit_topics(script))
+        from agents.outliner import quiz_placement
+        with quiz_placement(_quiz_after_for(script)):
+            outline_raw = finalize_plan(outline_raw, script.content_mix_beginner, script.code_ratio, reorder=not script.cards, agendas=_script_scope(script)[1], target_minutes=int(script.duration_minutes), kit_topics=_opening_kit_topics(script))
         script.outline_json = json.dumps(outline_raw)
         db.commit()
     try:
@@ -3814,6 +4352,8 @@ def generate_section(
         or memory.get("anchor_analogy")
         or "Real-time Distributed Booking Engine"
     )
+    if isinstance(outline_raw, dict) and outline_raw.get("running_example_soft") and outline_raw.get("running_example"):
+        running_example = _soft_example(running_example)
 
     # The class's one example dataset: made once, then part of the running example, so every card, code block and diagram uses the same data
     from agents import class_data
@@ -3874,15 +4414,16 @@ def generate_section(
                                           cls.module.approved_sources if cls and cls.module else None)
             excerpts = grounding_excerpts(approved_urls, focus)
 
-            def _write(block):
+            def _write(block, fix=""):
                 return write_card(
                     card_spec=spec, section_goal=sec.get("goal", ""),
                     outline_overview=[c.get("title") for _, c in flat_outline],
                     written_so_far=digest, term_register=terms, running_example=running_example, block_a_context=block,
-                    reference_excerpts=excerpts, flow=flow)
+                    reference_excerpts=excerpts, flow=flow, fix_note=fix)
             sec_out = _write(block_a)
             for written in sec_out.get("cards", []):
                 written["card_id"] = spec.get("card_id")
+            sec_out = _second_try_if_broken(sec_out, spec, _write, block_a)      # sources, sub-headings and the opening are checked now, and fixed with one more try
             if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap"):
                 from agents.writer import shorten_card
                 from agents.shared_context import word_budget as _dsa_budget
@@ -4090,6 +4631,7 @@ def generate_section(
         "cards_written": written_cards,
         "script_complete": bool(total_cards) and written_cards >= total_cards,
         "quiz_notes": locals().get("quiz_notes") or [],
+        "agenda_notice": _agenda_language_clash(script),
         "status": "DRAFTED_AND_ATTACHED"
     }
 
@@ -4147,9 +4689,24 @@ def _run_card_code(card: ScriptCard, expected_error: Optional[str] = None) -> di
     return result
 
 
+def _meant_to_fail(card: ScriptCard) -> bool:
+    """Is this card's code broken on purpose? A card that asks the class to spot the mistake, find the bug or say why the code does not work."""
+    text = f"{getattr(card, 'title', '') or ''}\n{getattr(card, 'content_script', '') or ''}"
+    return bool(re.search(r"spot the (mistake|bug|error)|has a mistake|find the (mistake|bug|error)|what.s wrong|won.t (work|compile|run)|which line (has|is)", text, re.I))
+
+
+def _prior_expected_error(card: ScriptCard) -> Optional[str]:
+    try:
+        return (json.loads(card.code_run_json) or {}).get("expected_error") if getattr(card, "code_run_json", None) else None
+    except ValueError:
+        return None
+
+
 def _fix_and_run_card_code(card: ScriptCard, expected_error: Optional[str] = None, allow_repair: bool = True) -> dict:
     """Run the code; when it fails, ask Claude once for a fix and run that. A fix that works replaces the code (and the
     same code inside the card text); one that does not is thrown away and the original failure is what gets reported."""
+    if expected_error is None and _meant_to_fail(card) and not _prior_expected_error(card):
+        expected_error, allow_repair = "error", False        # a card that asks "which line has the mistake?" shows broken code on purpose: it is never "fixed"
     result = _run_card_code(card, expected_error)
     if not (allow_repair and result["status"] == "failed" and llm_configured() and os.getenv("EXECUTION_MODE", "hybrid") != "mock"):
         return result
@@ -4304,6 +4861,9 @@ def edit_visual(script_id: int, visual_id: str, payload: VisualEditRequest, _act
     if payload.prompt is not None:
         if not payload.prompt.strip():
             raise HTTPException(status_code=400, detail="The prompt cannot be empty.")
+        from agents.relevance import off_topic
+        if row is not None and off_topic(payload.prompt, _visual_topic(outline, spec, row)):
+            raise HTTPException(status_code=422, detail=_off_topic_message("That description", row.title, spec.get("serves_agenda_items")))
         spec["prompt"] = payload.prompt.strip()[:1200]
     if payload.elements is not None:
         spec["elements"] = [e.strip()[:60] for e in payload.elements if e.strip()][:7]       # rule R5: at most 7 elements
@@ -4320,6 +4880,20 @@ def edit_visual(script_id: int, visual_id: str, payload: VisualEditRequest, _act
     return _visual_summary(spec, card_index, row)
 
 
+def _visual_topic(outline, spec: dict, card) -> set:
+    """What the card a visual sits on is about (agents/relevance.py): its title, the agenda items and plan note of the outline card, and the terms its text puts in bold."""
+    from agents.relevance import topic_stems
+    parent = next((c for _sid, c in _outline_card_list(outline) if str(c.get("card_id")) == str(spec.get("parent_card_id"))), {}) if isinstance(outline, dict) else {}
+    items = list(spec.get("serves_agenda_items") or []) or list(parent.get("agenda_items") or [])
+    return topic_stems(getattr(card, "title", "") or parent.get("title") or "", items, parent.get("teaching_shape_note") or "", getattr(card, "content_script", "") or "")
+
+
+def _off_topic_message(what: str, title: str, items) -> str:
+    from agents.relevance import what_it_teaches
+    return (f"{what} is not about what this card teaches, which is {what_it_teaches(title, items)}. Describe what the card teaches, for example \"show how X works\" with X from the card, "
+            "or leave the description empty and the card's own idea is drawn.")
+
+
 def _regenerate_visual_asset(script, db: Session, visual_id: str, instruction: Optional[str] = None, skip_web: bool = False):
     """Make one visual again from its prompt and the text of its card, and save it (not approved). Returns (asset, outline_spec, card_index, row).
     Used by the Regenerate button and by the review loop when a visual does not fit its card."""
@@ -4329,7 +4903,13 @@ def _regenerate_visual_asset(script, db: Session, visual_id: str, instruction: O
         raise HTTPException(status_code=409, detail="Write the card this visual sits on first; the visual is made from its text.")
     running_example = (outline.get("running_example") if isinstance(outline, dict) else None) or ""
     from agents import class_data as _class_data
-    if _class_data.of_outline(outline):
+    from agents.code_runner import normalise_language as _norm
+    made_for = ((outline.get("shared_data_for") or {}).get("language") if isinstance(outline, dict) else None) or ""
+    card_lang = _norm(row.code_language, row.code_snippet or "") if (row.code_snippet or row.code_language) else ""
+    moved_on = bool(card_lang and made_for and _norm(made_for) != card_lang)          # the class's example data was remade for another language after this card was written
+    if moved_on:
+        running_example = ""                                                          # this card keeps its own example: its text is what the picture is drawn from
+    elif _class_data.of_outline(outline):
         running_example = f"{running_example}\n\n{_class_data.block(_class_data.of_outline(outline))}"      # a redrawn diagram uses the class's data too
     # Asking again means the SME did not like the last web picture: remember it so the search never offers it again
     try:
@@ -4339,8 +4919,19 @@ def _regenerate_visual_asset(script, db: Session, visual_id: str, instruction: O
     if previous.get("id") == visual_id and previous.get("source") == "web_search" and previous.get("source_url"):
         spec["rejected_images"] = ((spec.get("rejected_images") or []) + [previous["source_url"]])[-20:]
         script.outline_json = json.dumps(outline)
-    asset = generate_visual(_visual_request(spec, extra_instruction=instruction, skip_web=skip_web), row.content_script or "", running_example,
-                            script_id=script.id)
+    from agents.relevance import off_topic, visual_words, what_it_teaches
+    topic = _visual_topic(outline, spec, row)
+    about = f"It must show only what this card teaches: {what_it_teaches(row.title, spec.get('serves_agenda_items'))}. Nothing unrelated to it."
+    note = ((instruction or "").strip() + " " + about).strip()
+    own = _card_own_note(row)
+    if own:                                                                    # the saved prompt and elements may be written for another language: the card's own text and language win
+        note += (" " + own + " The prompt and elements may name another language's calls (for example Scanner or nextInt): show the card's own code instead and use none of the other language's calls in the labels or steps.")
+    asset = generate_visual(_visual_request(spec, extra_instruction=note, skip_web=skip_web), row.content_script or "", running_example, script_id=script.id)
+    if asset.get("source") != "placeholder" and off_topic(visual_words(asset), topic):                  # about something else: asked once more, told what the card teaches
+        asset = generate_visual(_visual_request(spec, extra_instruction=note + " YOUR LAST ONE WAS ABOUT SOMETHING ELSE. Draw what the card teaches.", skip_web=skip_web),
+                                row.content_script or "", running_example, script_id=script.id)
+        if asset.get("source") != "placeholder" and off_topic(visual_words(asset), topic):
+            asset["off_topic"] = True
     asset["id"], asset["approved"], asset["stale"] = visual_id, False, False
     row.visual_asset_json = json.dumps(asset)
     row.is_approved = False
@@ -4366,6 +4957,8 @@ def regenerate_visual(script_id: int, visual_id: str, payload: VisualRegenerateR
     summary = _visual_summary(spec, card_index, row)
     if asset.get("source") == "placeholder":
         summary["warning"] = asset.get("note") or "A placeholder was used because the generator could not answer."
+    elif asset.get("off_topic"):
+        summary["warning"] = "This visual still does not seem to be about what the card teaches. Change its description (Edit prompt) or delete it."
     return summary
 
 
@@ -4401,12 +4994,22 @@ def _shared_data_for(script, outline_raw, cards: list, running_example: str, tit
     if not isinstance(outline_raw, dict):
         return ""
     have = class_data.of_outline(outline_raw)
+    from agents import script_settings as _ss
+    items = []                                                                 # the agenda items as the outline has them now (the SME may have edited them), else the class's
+    for _sid, c_ in (_outline_card_list(outline_raw) if outline_raw.get("sections") else []):
+        items += [str(a) for a in (c_.get("agenda_items") or [])]
+    agendas = list(dict.fromkeys(items)) or [str(a) for a in agendas or []]
+    now = {"language": _ss.of(script)["language"], "example": _ss.of(script)["example"], "agendas": agendas}
+    if have and outline_raw.get("shared_data_for") not in (None, now):        # made for other settings or other agenda items than today's: make it again from today's
+        outline_raw.pop("shared_data", None)
+        have = ""
     if have or not class_data.needs_shared_data(cards):
         return have
     from agents.reviewer import track_level
-    made = class_data.make_shared_data(title, agendas, running_example, cards, level=track_level(_track_of(script), _program_of(script)), script_id=script.id)
+    made = class_data.make_shared_data(title, agendas, running_example, cards, level=track_level(_track_of(script), _program_of(script)), script_id=script.id,
+                                         settings=_script_settings.prompt_block(script))
     if made:
-        outline_raw["shared_data"] = made
+        outline_raw["shared_data"], outline_raw["shared_data_for"] = made, now
         script.outline_json = json.dumps(outline_raw)
         db.commit()
     return made or ""
@@ -4424,7 +5027,7 @@ def _scope_digest(script) -> str:
              f"Module: {cls.module.name if cls is not None and cls.module is not None else 'unknown'}",
              f"Class: {title} ({script.duration_minutes} minutes)",
              f"Content mix: {script.content_mix_beginner}% beginner, {100 - int(script.content_mix_beginner or 0)}% advanced, climbing from beginner to advanced. "
-             f"About {script.code_ratio}% of the cards carry code."]
+             f"About {script.code_ratio}% of the cards carry code."] + _script_settings.lines(script)
     lines.append("Agenda: " + ("; ".join(agendas) if agendas else "none provided; derive it from the class title and say what you assumed"))
     lines.append("Learning outcomes: " + (outcomes.strip() or "none provided; derive them from the title"))
     if script.additional_resources:
@@ -4831,7 +5434,7 @@ def _run_review(script_id: int, _actor, db: Session, mode: str = "find", only_ca
                                              required_content=required_content, program_opening=opening, class_title=title,
                                              upcoming=continuity["upcoming"], known_terms=continuity["known_terms"], agenda_timing=agenda_timing_now,
                                              language_agnostic=_untimed_agenda(script), planned_cards=_planned_card_count(script), profile=_script_profile(script), previous_class=continuity["previous"] if (continuity["previous"] or {}).get("has_record") else None,
-                                             running_example=(json.loads(script.outline_json).get("running_example") if script.outline_json and isinstance(json.loads(script.outline_json), dict) else None)) + fit_findings)
+                                             running_example=_example_for_review(script)) + fit_findings)
         from agents.progress import add_partial
         add_partial(script_id, rule_review)
         reviews = [rule_review] + lens_reviews
@@ -4992,7 +5595,7 @@ def get_script_inputs(script_id: int, _actor: User = Depends(script_guard(False)
         "script_id": script.id, "status": script.status, "class_id": cls.id if cls else None, "module_id": mod.id if mod else None,
         "track_id": trk.id if trk else None, "program_id": trk.program_id if trk else None, "class_title": _effective_title(script),
         "agendas": agendas, "learning_outcomes": (script.learning_outcomes or "").strip() or None, "duration_minutes": script.duration_minutes,
-        "content_mix_beginner": script.content_mix_beginner, "code_ratio": script.code_ratio,
+        "content_mix_beginner": script.content_mix_beginner, "code_ratio": script.code_ratio, "settings": _script_settings.of(script), "agenda_notice": _agenda_language_clash(script),
         "reference_urls": script.reference_urls or script.additional_resources or "", "api_docs": script.api_docs or "",
         "revision_note": script.revision_note, "revision_by": script.revision_by,
         "revision_at": script.revision_at.isoformat() if script.revision_at else None,
@@ -5024,6 +5627,7 @@ def revise_script(script_id: int, payload: ScriptCreateRequest, user_id: Optiona
     script.learning_outcomes = (payload.learning_outcomes or "").strip() or None
     script.custom_agendas = json.dumps(payload.custom_agendas) if payload.custom_agendas else None
     script.custom_class_title = payload.custom_class_title
+    _save_settings(script, _settings_from_payload(payload))
     script.outline_json = None
     script.outline_approved = False
     script.regenerate_pending = True
@@ -5473,6 +6077,7 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         card.stage_directions = payload.stage_directions
     if payload.content_script is not None:
         from agents.rule_checker import strip_card_headers
+        _words_before = len(_spoken_words(card.content_script or ""))
         card.content_script = strip_card_headers(payload.content_script)
     code_changed = (payload.code_snippet is not None and payload.code_snippet != card.code_snippet) or \
                    (payload.code_language is not None and payload.code_language != card.code_language)
@@ -5482,6 +6087,8 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         card.code_language = payload.code_language
     if payload.is_approved is not None:
         card.is_approved = payload.is_approved
+    elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.code_snippet, payload.code_language)):
+        card.is_approved = False                          # the words or code changed, so the card's own approval is taken back, as every other change to a card does
     if code_changed and (card.code_snippet or "").strip():
         _run_card_code(card)
 
@@ -5500,7 +6107,7 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
     extras = {}
     if payload.content_script is not None or payload.title is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
-        extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None)
+        extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None, words_before=locals().get('_words_before'))
         db.commit()
     return {"status": "UPDATED", "card_id": card.id, "is_approved": card.is_approved, "continuity_note": continuity_note, "message": "Card changes saved successfully.", **extras}
 
@@ -5656,7 +6263,7 @@ def regenerate_quiz(script_id: int, card_index: int, payload: QuizRegenerateRequ
     return _regenerate_quiz_core(script_id, card_index, payload.instruction, _actor, db)
 
 
-def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional[str], _actor: Optional[User], db: Session):
+def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional[str], _actor: Optional[User], db: Session, adding: bool = False):
     """The work of regenerate_quiz, also used by the quiz guard while a script is being written (then there is no signed-in actor)."""
     bind_usage_script(script_id)
     from agents.quiz_format import clean_quiz, move_correct_option, quiz_problems
@@ -5665,19 +6272,35 @@ def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional
     script = db.query(Script).filter(Script.id == script_id).first()
     if not (llm_configured() and os.getenv("EXECUTION_MODE", "hybrid") != "mock"):
         raise HTTPException(status_code=503, detail="The AI is not configured, so it cannot make a new quiz. Add the AI key in backend/.env and restart.")
-    taught = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index < card_index) \
+    taught = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, (ScriptCard.card_index <= card_index) if adding else (ScriptCard.card_index < card_index)) \
         .order_by(ScriptCard.card_index.desc()).limit(3).all()
     taught_text = "\n\n".join(f'Card {c.card_index}, "{c.title}": {spoken_text(c.content_script)[:900]}' + (f"\nIts code:\n{c.code_snippet[:500]}" if c.code_snippet else "")
                                 for c in reversed(taught)) or "(nothing before this card)"
     old = _quiz_of(card)
+    _own = _card_own_note(*sorted(list(taught) + [card], key=lambda c_: -c_.card_index))
+    from agents.relevance import topic_stems, what_it_teaches
+    try:
+        _ol = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        _ol = None
+    _pl = [c_ for _sid, c_ in _outline_card_list(_ol)] if isinstance(_ol, dict) and _ol.get("sections") else []
+    _pc = _pl[card_index - 1] if 1 <= card_index <= len(_pl) else {}
+    from agents.relevance import stems as _stems
+    qtopic = _stems(" ".join(c_.content_script or "" for c_ in taught)) | topic_stems(card.title, _pc.get("agenda_items"), _pc.get("teaching_shape_note") or "", " ".join(c_.content_script or "" for c_ in taught) + " " + (card.content_script or ""))
+    qabout = what_it_teaches(card.title, _pc.get("agenda_items"))
+    from agents import script_settings as _qs
+    allowed_keys = _qs.of(script)["quiz_types"]
+    allowed_pairs = [(k, v) for k, v in _qs.QUIZ_TYPES if k in allowed_keys]
     prompt = (
         f"You write ONE quiz question for a live class.\n{_scope_digest(script)}\n\n"
         f"WHAT THE CLASS JUST TAUGHT (test only this, using only terms taught here or earlier):\n{taught_text}\n\n"
-        f'THIS QUIZ CARD: "{card.title}". {spoken_text(card.content_script)[:300]}\n'
+        + (f'THE QUIZ GOES INSIDE THIS CARD, right after its text, and tests what this card teaches: "{card.title}".\n' if adding else f'THIS QUIZ CARD: "{card.title}". {spoken_text(card.content_script)[:300]}\n')
         + (f"THE CURRENT QUIZ (write a different one): {json.dumps({k: old.get(k) for k in ('question', 'options')})}\n" if old else "")
         + ("OTHER QUIZZES IN THIS SCRIPT (ask about a different idea, never the same question or answer): " + " | ".join(x for x in (_quiz_asked(c_) for c_ in db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index != card_index).order_by(ScriptCard.card_index).all()) if x)[:900] + "\n"
            if any(_quiz_asked(c_) for c_ in db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index != card_index).all()) else "")
         + (f"THE SME ASKS: {instruction.strip()[:400]}\n" if (instruction or "").strip() else "")
+        + (_own + "\n" if _own else "")
+        + (f"THIS CARD'S OWN CODE. The quiz must ask about exactly this code, quoted in the question, and must not use other code:\n{card.code_snippet.strip()[:600]}\n" if (card.code_snippet or "").strip() else "")
         + "\nRules:\n"
           "- question: one or two short sentences. If it uses code, put the code in a fenced block, and the code must run as written (no input(), no network, no files).\n"
           "- options: exactly 4, each one short line of at most 12 words, with NO letter in front. The wrong options are the mistakes learners really make, tempting but clearly wrong once explained. No 'all of the above', no 'none of the above'.\n"
@@ -5685,15 +6308,32 @@ def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional
           "- explanation: one or two sentences on why the right option is right. Do not name a letter.\n"
           "- distractor_explanations: for EACH wrong option, keyed by its letter A to D, one short sentence (at most 20 words) on why it is wrong.\n"
           "- No em dashes. Do not use the letters A to D inside the explanations.\n"
-          'Return ONLY JSON: {"question": string, "options": [string], "correct_option_index": number, "explanation": string, "distractor_explanations": {"A": string}}'
+          'Return ONLY JSON: {"question": string, "options": [string], "correct_option_index": number, "explanation": string, "distractor_explanations": {"A": string}'
+          + (', "quiz_type": one of ' + json.dumps(allowed_keys) + "}\n- quiz_type: which kind of question this is. It must be one of: " + ", ".join(f"{k} ({v})" for k, v in allowed_pairs) + "." if allowed_keys else "}")
     )
-    try:
-        out = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.6, agent="quiz_regenerate", script_id=script_id)
-    except LLMUnavailable:
-        raise
-    except Exception as e:
-        print(f"Quiz regeneration failed ({e}).")
-        raise HTTPException(status_code=502, detail="The AI could not make a new quiz. The old quiz is unchanged; try again.")
+    out = None
+    for attempt in (1, 2):                      # a quiz of a kind the SME did not choose gets one more try, then is refused
+        try:
+            out = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.6, agent="quiz_regenerate", script_id=script_id)
+        except LLMUnavailable:
+            raise
+        except Exception as e:
+            print(f"Quiz regeneration failed ({e}).")
+            raise HTTPException(status_code=502, detail="The AI could not make a new quiz. The old quiz is unchanged; try again.")
+        got = str((out or {}).get("quiz_type", "")).strip().lower() if isinstance(out, dict) else ""
+        kind_ok = not allowed_keys or got in allowed_keys
+        on_topic = not isinstance(out, dict) or not _quiz_off_topic(out, qtopic)
+        if kind_ok and on_topic:
+            break
+        if attempt == 1:
+            if not kind_ok:
+                prompt += (f"\n\nYOUR LAST QUIZ WAS THE WRONG KIND ({got or 'no kind given'}). The SME allows only: " + ", ".join(allowed_keys) + ". Write a quiz of one of those kinds and set quiz_type to it.")
+            if not on_topic:
+                prompt += f"\n\nYOUR LAST QUIZ WAS NOT ABOUT WHAT THE CLASS JUST TAUGHT. Ask about {qabout}, using only the cards above."
+        elif not kind_ok:
+            raise HTTPException(status_code=502, detail="The AI did not make a quiz of the kinds you chose (" + ", ".join(v for _k, v in allowed_pairs) + "), so it was not used. The old quiz is unchanged; try again.")
+        else:
+            raise HTTPException(status_code=502, detail=f"The AI's quiz was not about what the class just taught ({qabout}), so it was not used. The old quiz is unchanged; try again.")
     quiz = clean_quiz(out) if isinstance(out, dict) else None
     problems = quiz_problems(quiz)
     if problems:
@@ -5702,9 +6342,158 @@ def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional
     shift = 1 + (card_index + int((old or {}).get("correct_option_index", 0) or 0)) % max(1, n - 1)      # 1 to n-1: always a different place
     quiz = move_correct_option(quiz, (int(quiz["correct_option_index"]) + shift) % n)
     saved = _save_quiz(card, quiz)
+    from agents.card_markers import ensure_quiz_marker, sync_reveal
+    card.content_script = sync_reveal(ensure_quiz_marker(card.content_script or ""), saved)  # the text says where the quiz is shown, with its lead-in, and its spoken reveal gives this quiz's answer
     _reopen_if_approved(db, script_id, _actor)
     db.commit()
     return {"card_index": card_index, "quiz": saved, "problems": []}
+
+
+QUIZ_ADDABLE = ("concept", "problem", "walkthrough", "faq", "recap", "quiz")
+
+
+@app.post("/api/scripts/{script_id}/cards/{card_index}/quiz")
+def add_quiz(script_id: int, card_index: int, payload: QuizRegenerateRequest = Body(default=QuizRegenerateRequest()),
+             _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Add a quiz to ONE card that has none: four options, one right, made from that card's own text and what came just before. The card's words and its picture are not touched."""
+    card = _quiz_card(db, script_id, card_index)
+    kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
+    if kind not in QUIZ_ADDABLE:
+        raise HTTPException(status_code=422, detail="A quiz can be added to a teaching card, an FAQ or a recap, not to the welcome, agenda or a note.")
+    if _quiz_of(card) is not None:
+        raise HTTPException(status_code=409, detail="This card already has a quiz. Edit it, make it again, or delete it first.")
+    return _regenerate_quiz_core(script_id, card_index, payload.instruction, _actor, db, adding=True)
+
+
+@app.delete("/api/scripts/{script_id}/cards/{card_index}/quiz")
+def delete_quiz(script_id: int, card_index: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Take the quiz off ONE card. Its words and its picture stay. The card is no longer approved, because it changed."""
+    card = _quiz_card(db, script_id, card_index)
+    if _quiz_of(card) is None:
+        raise HTTPException(status_code=404, detail="This card has no quiz.")
+    card.quiz_json = None
+    from agents.card_markers import drop_quiz_marker
+    card.content_script = drop_quiz_marker(card.content_script or "")                         # no quiz, so no marker and no lead-in
+    card.is_approved = False
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    return {"card_index": card_index, "quiz": None, "message": "The quiz was deleted. The card's text and picture are unchanged."}
+
+
+class CardVisualAddRequest(BaseModel):
+    kind: Optional[str] = "diagram"        # diagram | image | animation
+    prompt: Optional[str] = None           # what it should show; empty means the card's main idea
+
+
+def _card_visual_id(card: ScriptCard) -> Optional[str]:
+    try:
+        asset = json.loads(card.visual_asset_json) if card.visual_asset_json else None
+    except ValueError:
+        asset = None
+    return asset.get("id") if isinstance(asset, dict) else None
+
+
+@app.delete("/api/scripts/{script_id}/cards/{card_index}/visual")
+def delete_card_visual(script_id: int, card_index: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Take the picture, diagram or animation off ONE card, and out of the plan so it is not made again. The card's words and quiz stay."""
+    card = _quiz_card(db, script_id, card_index)
+    script = db.query(Script).filter(Script.id == script_id).first()
+    vid = _card_visual_id(card)
+    if not card.visual_asset_json:
+        raise HTTPException(status_code=404, detail="This card has no picture or diagram.")
+    card.visual_asset_json = None
+    from agents.card_markers import drop_visual_marker
+    card.content_script = drop_visual_marker(card.content_script or "", vid or "")               # no picture, so no marker for it
+    card.is_approved = False
+    db.query(VisualAsset).filter(VisualAsset.card_id == card.id).delete(synchronize_session=False)
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    if isinstance(outline, dict) and outline.get("sections"):
+        outline["visual_cards"] = [v for v in (outline.get("visual_cards") or []) if v.get("visual_id") != vid]
+        for _sid, c in _outline_card_list(outline):
+            if vid in (c.get("visuals_planned") or []):
+                c["visuals_planned"] = [x for x in c["visuals_planned"] if x != vid]
+        script.outline_json = json.dumps(outline)
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    return {"card_index": card_index, "visual": None, "message": "The picture was deleted. The card's text and quiz are unchanged."}
+
+
+@app.post("/api/scripts/{script_id}/cards/{card_index}/visual")
+def add_card_visual(script_id: int, card_index: int, payload: CardVisualAddRequest = Body(default=CardVisualAddRequest()),
+                    _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Add a diagram, picture or animation to ONE card that has none. It is planned (so the outline knows it) and made from the card's own text. The card's words and quiz are not touched."""
+    bind_usage_script(script_id)
+    card = _quiz_card(db, script_id, card_index)
+    script = db.query(Script).filter(Script.id == script_id).first()
+    kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
+    if kind not in ("concept", "problem", "walkthrough", "faq", "recap", "quiz"):
+        raise HTTPException(status_code=422, detail="A picture can be added to a teaching card, an FAQ, a quiz or a recap, not to the welcome, agenda or a note.")
+    if card.visual_asset_json:
+        raise HTTPException(status_code=409, detail="This card already has a picture or diagram. Make it again, or delete it first.")
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    total = db.query(ScriptCard).filter(ScriptCard.script_id == script_id).count()
+    written = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index <= len(planned)).count() if planned else 0
+    in_step = bool(planned) and 1 <= card_index <= len(planned) and total <= len(planned) and written == total and \
+        str(planned[card_index - 1].get("title") or "").strip().lower() == str(card.title or "").strip().lower()      # still being written: this card must be the one the plan has at its place
+    if not in_step and (not planned or len(planned) != total or not 1 <= card_index <= len(planned)):
+        raise HTTPException(status_code=409, detail="The plan no longer lines up with the written cards, so a picture cannot be planned for this card. Fix the outline first.")
+    want = str(payload.kind or "diagram").strip().lower()
+    want = want if want in ("diagram", "image", "animation") else "diagram"
+    pc = planned[card_index - 1]
+    if (payload.prompt or "").strip():
+        from agents.relevance import off_topic, topic_stems
+        if off_topic(payload.prompt, topic_stems(card.title, pc.get("agenda_items"), pc.get("teaching_shape_note") or "", card.content_script or "")):
+            raise HTTPException(status_code=422, detail=_off_topic_message("That description", card.title, pc.get("agenda_items")))
+    taken = {str(v.get("visual_id")) for v in (outline.get("visual_cards") or [])}
+    n = 1
+    while f"V{n:02d}" in taken:
+        n += 1
+    vid = f"V{n:02d}"
+    prompt = (payload.prompt or "").strip()[:400] or f"Show the main idea of \"{card.title}\" as a simple {'diagram' if want == 'diagram' else want}."
+    spec = {"visual_id": vid, "parent_card_id": pc.get("card_id"), "kind": want, "title": (prompt[:70] or card.title), "prompt": prompt, "elements": [],
+            "serves_agenda_items": list(pc.get("agenda_items") or []), "serves_outcomes": list(pc.get("outcomes") or []), "status": "planned"}
+    outline.setdefault("visual_cards", []).append(spec)
+    pc["visuals_planned"] = list(pc.get("visuals_planned") or []) + [vid]
+    script.outline_json = json.dumps(outline)
+    db.commit()                      # the plan is saved before the AI draws, so no transaction is held open during the model call (its usage record is written on another connection)
+
+    def undo_plan():
+        """The picture could not be made: take the planned visual out again so nothing is left behind."""
+        db.rollback()
+        fresh = json.loads(script.outline_json) if script.outline_json else {}
+        fresh["visual_cards"] = [v for v in (fresh.get("visual_cards") or []) if v.get("visual_id") != vid]
+        for _sid, c in _outline_card_list(fresh):
+            if vid in (c.get("visuals_planned") or []):
+                c["visuals_planned"] = [x for x in c["visuals_planned"] if x != vid]
+        script.outline_json = json.dumps(fresh)
+        db.commit()
+    try:
+        asset, spec_, ci, row = _regenerate_visual_asset(script, db, vid, None)
+    except (HTTPException, LLMUnavailable):
+        undo_plan()
+        raise
+    except Exception as e:
+        undo_plan()
+        print(f"Adding a visual failed ({e}).")
+        raise HTTPException(status_code=502, detail="The picture could not be made this time. The card is unchanged; try again.")
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    from agents.card_markers import ensure_visual_marker
+    row.content_script = ensure_visual_marker(row.content_script or "", vid)                  # the text says where the picture is shown
+    db.commit()
+    summary = _visual_summary(spec_, ci, row)
+    if asset.get("source") == "placeholder":
+        summary["warning"] = asset.get("note") or "A placeholder was used because the generator could not answer."
+    elif asset.get("off_topic"):
+        summary["warning"] = "This visual still does not seem to be about what the card teaches. Change its description (Edit prompt) or delete it."
+    return summary
 
 
 @app.post("/api/scripts/{script_id}/cards/{card_index}/quiz/approve")
@@ -5764,6 +6553,9 @@ def _chat_context(db: Session, script: Script, card: ScriptCard) -> str:
     if script.revision_note and script.revision_by != "Approval withdrawn":
         lines.append(f"The Module Owner asked for these changes to the script; respect them: {script.revision_note.strip()[:800]}")
     lines.append("Stay consistent with the other cards: keep the same running example, use the same terms, and do not repeat what the previous card already said.")
+    lines += [f"The SME's script setting: {x}" for x in _script_settings.lines(script)]                  # the language, quiz types, example and style the SME chose
+    if _card_own_note(card):
+        lines.append(_card_own_note(card))
     try:
         planned = [c for _sid, c in _outline_card_list(json.loads(script.outline_json))] if script.outline_json else []
         plan = planned[card.card_index - 1] if 1 <= card.card_index <= len(planned) else None
@@ -5829,7 +6621,12 @@ def _script_time_check(db: Session, script) -> dict:
     return check(minutes, float(script.duration_minutes), "script")
 
 
-def _follow_text_with_time(db: Session, script, card) -> Optional[dict]:
+def _spoken_words(text: str) -> list:
+    from agents.rule_checker import spoken_text
+    return spoken_text(text or "").split()
+
+
+def _follow_text_with_time(db: Session, script, card, words_before: Optional[int] = None) -> Optional[dict]:
     """A card's minutes follow its words. When the text no longer fits the card's time (much shorter or much longer than that time holds), the card takes the time its words need,
     held inside the range for its type. Small edits change nothing. The other cards are NOT touched: the class may now be over or under its length, and the time check says by how much."""
     from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
@@ -5841,6 +6638,8 @@ def _follow_text_with_time(db: Session, script, card) -> Optional[dict]:
     words = len(_spoken_text(card.content_script or "").split())
     cur = float(card.duration_mins or 0)
     if not words or not cur or min_words(cur, profile) <= words <= word_budget(cur, profile)[1]:
+        return None
+    if words_before and abs(words - words_before) / words_before < 0.10:       # a small edit never moves the card's time, even when the card already sat outside its range
         return None
     wpm = float(DSA_LIMITS["words_per_minute"] if profile == "dsa" else LIMITS["words_per_minute"])
     lo, hi = LIMITS["teaching_card_minutes"]
@@ -5862,10 +6661,10 @@ def _follow_text_with_time(db: Session, script, card) -> Optional[dict]:
     return {"card_index": card.card_index, "from": cur, "to": new, "words": words, "direction": "longer" if new > cur else "shorter"}
 
 
-def _after_text_change(db: Session, script, card, minutes_were_asked: bool = False) -> dict:
+def _after_text_change(db: Session, script, card, minutes_were_asked: bool = False, words_before: Optional[int] = None) -> dict:
     """What the SME must be told after a card's words changed: its new time (when the words need a different one), and whether the class is now over or under its length."""
     out = {}
-    change = None if minutes_were_asked else _follow_text_with_time(db, script, card)
+    change = None if minutes_were_asked else _follow_text_with_time(db, script, card, words_before)
     if change:
         out["time_change"] = change
     out["time_check"] = _script_time_check(db, script)
@@ -6071,12 +6870,16 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     refined_script, chat_notes = _chat_answer_without_problems(script_id, db, card, refined_script, payload.user_prompt, before=card.content_script or "")
     if not (refined_script or "").strip():
         raise HTTPException(status_code=502, detail="The AI gave an empty answer. Your card is unchanged; try again.")
+    from agents.card_markers import keep_markers
+    refined_script = keep_markers(card.content_script or "", refined_script)                  # an edit of the words cannot lose the quiz, picture or code marker the card had
+    _words_before = len(_spoken_words(card.content_script or ""))
     card.content_script = refined_script
+    card.is_approved = False                              # Chat changed the card, so the card's own approval is taken back
     if code_changed:
         card.code_snippet, card.code_language = new_code, new_lang
         code_run = _fix_and_run_card_code(card)          # run it now, and let the AI fix it once if it does not run
     _reopen_if_approved(db, script_id, _actor)
-    extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None)
+    extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None, words_before=_words_before)
     db.commit()
     db.refresh(card)
 
@@ -6371,6 +7174,16 @@ def _history_answer(db: Session, card: ScriptCard) -> dict:
     return {"status": "OK", "card_id": card.id, "undo_count": c["undo"], "redo_count": c["redo"]}
 
 
+def _rerun_code_after_history(card: ScriptCard) -> None:
+    """Undo and Redo put back the card's code and words, but the saved run (its output and its step-by-step animation) belongs to the code the card had when it ran. Run the restored code again, so the
+    output and the animation match it. No AI call; a card without code is left alone."""
+    if (card.code_snippet or "").strip():
+        try:
+            _run_card_code(card, _meant_to_fail(card) and "error" or None)
+        except Exception as e:
+            print(f"The code was not run again after undo ({e}).")
+
+
 @app.post("/api/scripts/{script_id}/cards/{card_id}/undo")
 def undo_card_change(script_id: int, card_id: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
     """Put back what the card said before its last change. No AI call. The card is a draft again."""
@@ -6378,6 +7191,7 @@ def undo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     card = _card_for_history(script_id, card_id, db)
     if not undo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to undo on this card.")
+    _rerun_code_after_history(card)
     db.commit()
     return _history_answer(db, card)
 
@@ -6389,6 +7203,7 @@ def redo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     card = _card_for_history(script_id, card_id, db)
     if not redo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to redo on this card.")
+    _rerun_code_after_history(card)
     db.commit()
     return _history_answer(db, card)
 
@@ -6785,7 +7600,7 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
                             + (f'<pre class="run-output">{esc(output[:4000])}</pre>' if output else "") + '</div>')
             trace_html = ""
             if run and isinstance(run.get("trace"), dict):
-                payload = {**run["trace"], "stdout": run.get("stdout") or "", "status": run.get("status")}
+                payload = {**run["trace"], "stdout": run.get("stdout") or "", "status": run.get("status"), "error": run.get("stderr") or ""}
                 trace_html = f'<div class="code-trace" data-trace="{esc(json.dumps(payload))}"></div>'
             code_html = f'''
             <div class="code-box">

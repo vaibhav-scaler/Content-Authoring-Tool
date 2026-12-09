@@ -1377,7 +1377,7 @@ def check_outline(outline: Dict[str, Any], target_minutes: int, agendas: Optiona
     scope_items = list(agendas or []) + split_items(outcomes)
     if scope_items:
         for c in cards:
-            if c.get("card_type") in ("concept", "problem", "walkthrough"):
+            if c.get("card_type") in ("concept", "problem", "walkthrough") and not (c.get("added_by_sme") and not c.get("agenda_items")):          # an extra the SME added on purpose is theirs
                 served = " ".join(list(c.get("agenda_items") or []) + list(c.get("outcomes") or []))
                 if not any(covered(item, [served], threshold=0.6) for item in scope_items):
                     out.append({"level": "major", "problem": f"Card \"{c.get('title')}\" serves nothing in this class's agenda or learning outcomes, so it is outside the scope."})
@@ -1387,7 +1387,7 @@ def check_outline(outline: Dict[str, Any], target_minutes: int, agendas: Optiona
     if real_agendas:
         outcome_lines = {x.strip().lower() for x in split_items(_real_outcomes(outcomes))}
         for c in cards:
-            if c.get("card_type") in ("concept", "problem", "walkthrough"):
+            if c.get("card_type") in ("concept", "problem", "walkthrough") and not (c.get("added_by_sme") and not c.get("agenda_items")):
                 served = " ".join(a for a in (c.get("agenda_items") or []) if str(a).strip().lower() not in outcome_lines)
                 if not any(covered(item, [served], threshold=0.6) for item in real_agendas):
                     out.append({"level": "major", "problem": f"Card \"{c.get('title')}\" serves only a learning outcome and none of the agenda items, so it teaches something nobody asked for. "

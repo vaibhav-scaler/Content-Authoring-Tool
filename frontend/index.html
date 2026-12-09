@@ -14,7 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=44.1">
+  <link rel="stylesheet" href="styles.css?v=45.1">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -405,8 +405,36 @@
             </div>
           </section>
 
-          <section class="gen-sec">
-            <div class="gen-sec-head"><span class="gen-n">4</span><div><h3>Reference material</h3><p>Optional. Links, API documentation or notes the script should draw on.</p></div></div>
+          <section class="gen-sec" id="scriptSettingsSection">
+            <div class="gen-sec-head"><span class="gen-n">4</span><div><h3>Language, quizzes and style</h3><p>Choices that every card of this script follows, so the outline and the cards do not guess.</p></div></div>
+            <div class="ss-grid">
+              <div class="form-group">
+                <label for="progLanguage">Programming language</label>
+                <select id="progLanguage" class="form-control"><option value="">Choose a programming language</option></select>
+              </div>
+              <div class="form-group">
+                <label for="explainStyle">Explanation style</label>
+                <select id="explainStyle" class="form-control"><option value="">Choose an explanation style</option></select>
+              </div>
+              <div class="form-group">
+                <label>Quiz types to use</label>
+                <div id="quizTypes" class="ss-checks"></div>
+              </div>
+              <div class="form-group">
+                <label>Quiz placement</label>
+                <div id="quizPlacement" class="ss-checks"></div>
+                <div class="gen-hint">Where each quiz sits next to the concept it tests. If you pick neither, the tool uses the class's usual order.</div>
+              </div>
+              <div class="form-group ss-span">
+                <label for="runningExample">Running example</label>
+                <input type="text" id="runningExample" class="form-control" maxlength="400" placeholder="For example: a UPI payment, an ATM receipt, a food-delivery order">
+                <div class="gen-hint">Used through the class where it helps explain an idea. It is not forced into a card that does not need an example.</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="gen-sec gen-sec-wide">
+            <div class="gen-sec-head"><span class="gen-n">5</span><div><h3>Reference material</h3><p>Optional. Links, API documentation or notes the script should draw on.</p></div></div>
             <div class="form-group">
               <textarea id="referenceUrls" class="form-control" rows="3" aria-label="Reference material"
                 placeholder="Paste links, API documentation or notes here."></textarea>
@@ -429,6 +457,8 @@
             <h2 class="gate-title">Outline review</h2>
           </div>
           <div class="gate-actions">
+            <button id="scriptSettingsBtn" class="btn btn-secondary" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
+            <button id="outlineAddCardBtn" class="btn btn-secondary" title="Add a card of your own before or after any card">Add extra card</button>
             <button id="outlineRethinkBtn" class="btn btn-warning">Regenerate outline</button>
             <button id="outlineGtgBtn" class="btn btn-success">Approve outline & write script</button>
           </div>
@@ -495,6 +525,7 @@
             </div>
 
             <button id="smeItemsBtn" class="btn btn-secondary" onclick="openSmeItems()" title="Facts only you know, such as your name and role, that the script is waiting for">Needs from the SME <span id="smeItemsCount" class="sme-count" style="display: none;">0</span></button>
+            <button id="scriptSettingsBtn2" class="btn btn-secondary" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
             <button id="shareLinkBtn" class="btn btn-secondary" onclick="onShareLink()" title="Copy the link to this script">Share link</button>
 
             <!-- Hidden compatibility hooks -->
@@ -1053,6 +1084,7 @@
           <label>Code Snippet</label>
           <textarea id="editCardCode" class="form-control" rows="4" style="font-family: monospace;"></textarea>
         </div>
+        <div class="form-group" id="editCardParts"></div>
       </div>
       <div class="modal-footer">
         <button id="saveCardEditBtn" class="btn btn-primary">Save Card Changes</button>
@@ -1785,8 +1817,8 @@
     </div>
   </div>
 
-  <script src="code_trace.js?v=2.0"></script>
-  <script src="app.js?v=73.16"></script>
+  <script src="code_trace.js?v=2.1"></script>
+  <script src="app.js?v=73.44"></script>
 </body>
 
 </html>

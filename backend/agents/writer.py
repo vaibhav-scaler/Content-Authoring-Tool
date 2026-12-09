@@ -383,11 +383,15 @@ def write_card(
     block_a_context: str,
     reference_excerpts: str = "",
     flow: Optional[Dict[str, Any]] = None,
+    fix_note: str = "",
 ) -> Dict[str, Any]:
     """Writes exactly one card. The prompt holds only that card's spec, a digest of what was already written and the
-    terms already defined, so it fits the model's budget and the card continues the script instead of restarting it."""
+    terms already defined, so it fits the model's budget and the card continues the script instead of restarting it.
+    fix_note: for the second try, what the first answer got wrong (agents/card_guard.py)."""
     system_prompt, task_prompt = build_card_prompts(
         card_spec, section_goal, outline_overview, written_so_far, term_register, running_example, block_a_context, reference_excerpts, flow)
+    if fix_note:
+        task_prompt = task_prompt + "\n\n" + fix_note
     from agents.image_gen import without_image_option
     return call_llm_json(system=without_image_option(system_prompt), messages=[{"role": "user", "content": without_image_option(task_prompt)}],
                          max_tokens=card_max_tokens(card_spec), temperature=0.2, agent="writer_card")

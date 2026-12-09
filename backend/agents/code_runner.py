@@ -236,9 +236,78 @@ def python_notes(code: str, steps: list) -> list:
     return notes
 
 
+def line_note(line: str) -> str:
+    """One plain sentence for one line of Java, C, C++, C#, JavaScript, Go or similar code: what the line does. Built only from the text of the line, so it never claims a value or a
+    result the line does not show. A line it does not recognise gets "" (the page then shows the line number)."""
+    t = line.strip().rstrip(";").strip()
+    low = t.lower()
+    if not t:
+        return ""
+    def short(x, n=40):
+        x = " ".join(x.split())
+        return x if len(x) <= n else x[:n - 3].rstrip() + "..."
+    if re.match(r"^(import|using|#include|package|from)\b", t):
+        needed = short(re.sub(r"^(import|using|package|from)\s+", "", t))
+        return f"Bring in what the program needs: {needed}."
+    m = re.match(r"^(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:final\s+)?class\s+(\w+)", t)
+    if m:
+        return f"Start the class {m.group(1)}, the container for the program."
+    if re.search(r"\bmain\s*\(", t):
+        return "The program starts running here, in main."
+    m = re.search(r"(?:System\.out\.print(?:ln)?|console\.log|print(?:ln)?|printf|fmt\.Print\w*|Console\.Write(?:Line)?)\s*\((.*)\)\s*$", t)
+    if m:
+        what = short(m.group(1))
+        return f"Print {what} to the output, and move to a new line." if re.search(r"println|console\.log|WriteLine|Println", t) else f"Print {what} to the output."
+    m = re.search(r"\bcout\s*<<\s*(.+)$", t)
+    if m:
+        shown = re.sub(r"<<\s*(std::)?endl\s*$", "", m.group(1)).replace("<<", "and")
+        return f"Print {short(shown)} to the output."
+    m = re.search(r"\b(\w+)\s*=\s*(?:\w+\.)?(nextInt|nextLine|nextDouble|next|readLine|ReadLine)\s*\(", t) or re.search(r"\bcin\s*>>\s*(\w+)", t)
+    if m:
+        return f"Wait for the user to type, and store what they type in {m.group(1)}."
+    m = re.match(r"^(?:final\s+|const\s+|static\s+)*(?:var|let|const|auto|int|long|short|byte|float|double|boolean|bool|char|string|String|[A-Z]\w*(?:<[^>]*>)?(?:\[\])?|\w+\[\])\s+(\w+)\s*=\s*(.+)$", t)
+    if m:
+        return f"Create {m.group(1)} and store {short(m.group(2))} in it."
+    m = re.match(r"^(?:final\s+)?(int|long|short|byte|float|double|boolean|bool|char|string|String)\s+(\w+)$", t)
+    if m:
+        return f"Create an empty {m.group(1)} variable called {m.group(2)}, to fill in later."
+    m = re.match(r"^(\w+)\s*(\+=|-=|\*=|/=|=)\s*(.+)$", t)
+    if m:
+        verb = {"+=": "Add", "-=": "Take away", "*=": "Multiply", "/=": "Divide"}.get(m.group(2))
+        return f"{verb} {short(m.group(3))} {'to' if m.group(2) == '+=' else 'from' if m.group(2) == '-=' else 'with' if m.group(2) == '*=' else 'by' if m.group(2) == '/=' else ''} {m.group(1)}.".replace("  ", " ") if verb \
+            else f"Store {short(m.group(3))} in {m.group(1)}."
+    m = re.match(r"^(\w+)\s*(\+\+|--)$", t)
+    if m:
+        return f"{'Add' if m.group(2) == '++' else 'Take away'} 1 {'to' if m.group(2) == '++' else 'from'} {m.group(1)}."
+    m = re.match(r"^(?:\}\s*)?else\s+if\s*\((.*)\)", t)
+    if m:
+        return f"Otherwise, check whether {short(m.group(1))}."
+    m = re.match(r"^if\s*\((.*)\)", t)
+    if m:
+        return f"Check whether {short(m.group(1))}. If it is true, run the lines inside."
+    if re.match(r"^(\}\s*)?else\b", t):
+        return "Otherwise, run the lines inside this block."
+    m = re.match(r"^for\s*\((.*)\)", t)
+    if m:
+        return f"Start a loop: {short(m.group(1))}. The lines inside repeat while the middle part is true."
+    m = re.match(r"^while\s*\((.*)\)", t)
+    if m:
+        return f"Repeat the lines inside as long as {short(m.group(1))} is true."
+    m = re.match(r"^return\b\s*(.*)$", t)
+    if m:
+        return f"Hand back {short(m.group(1))} and leave the method." if m.group(1) else "Leave the method."
+    m = re.match(r"^(?:public|private|protected|static|\w+)\s+(?:static\s+)?[\w<>\[\]]+\s+(\w+)\s*\(([^)]*)\)", t)
+    if m and not re.match(r"^(if|for|while|switch|return|new)\b", t):
+        return f"Define the method {m.group(1)}" + (f", which takes {short(m.group(2))}." if m.group(2).strip() else ".")
+    m = re.match(r"^(\w+(?:\.\w+)*)\s*\((.*)\)$", t)
+    if m:
+        return f"Call {m.group(1)}" + (f" with {short(m.group(2))}." if m.group(2).strip() else ".")
+    return ""
+
+
 def _line_steps(code: str) -> Optional[Dict[str, Any]]:
-    """For a language we cannot trace: each real line of code in turn, then the output. Honest, if less detailed."""
-    steps = [{"l": [n, n], "note": "", "vars": {}, "out": None} for n, line in enumerate(code.split("\n"), start=1)
+    """For a language we cannot trace: each real line of code in turn, then the output. Each line carries a plain sentence on what it does (line_note), from the line's own text."""
+    steps = [{"l": [n, n], "note": line_note(line), "vars": {}, "out": None} for n, line in enumerate(code.split("\n"), start=1)
              if line.strip() and not re.match(r"^\s*(//|#|--|/\*|\*)", line) and line.strip() not in ("{", "}", "};")]
     return _trace("lines", code, steps)
 

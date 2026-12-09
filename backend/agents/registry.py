@@ -25,6 +25,8 @@ AGENTS: List[Dict[str, str]] = [
      "where": "Outline editor > AI help", "max_tokens": "2000", "model": SONNET, "why": "Edits the outline, so it must match the outliner's quality."},
     {"agent": "outline_instruction_check", "group": "Plan", "role": "Checks that Regenerate outline did what the author asked",
      "where": "Outline > Regenerate outline, after the new outline", "max_tokens": "small", "model": HAIKU, "why": 'A yes/no check with a very short answer, so the cheaper model is enough.'},
+    {"agent": "outline_overlap_check", "group": "Plan", "role": "Checks that a card the author adds does not repeat another card or a class",
+     "where": "Outline > Add extra card, before the card is added", "max_tokens": "small", "model": HAIKU, "why": 'A short yes/no style judgement over card summaries, so the cheaper model is enough.'},
     {"agent": "writer_card", "group": "Write", "role": "Writes the spoken script of one card",
      "where": "Generate cards, and when a card is revised", "max_tokens": "1500 to 6000 by card", "model": SONNET, "why": 'The text the learner hears. Quality matters most.'},
     {"agent": "writer_section", "group": "Write", "role": "Writes one section of a card",

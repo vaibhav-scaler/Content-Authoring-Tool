@@ -138,6 +138,11 @@ class Script(Base):
     content_mix_advanced = Column(Integer, default=30)
     code_ratio = Column(Integer, default=20)
     additional_resources = Column(Text, nullable=True)
+    prog_language = Column(String(40), nullable=True)      # the script-wide choices of the SME (see agents/script_settings.py): language, quiz types, where quizzes sit, running example, explanation style
+    quiz_types = Column(Text, nullable=True)               # JSON list
+    quiz_placement = Column(String(10), nullable=True)     # "before" or "after" the concept it tests
+    running_example = Column(Text, nullable=True)
+    explain_style = Column(String(20), nullable=True)
     learning_outcomes = Column(Text, nullable=True)       # what THIS script's SME wants learners able to do, kept with the script (the class keeps the Module Owner's)
     api_docs = Column(Text, nullable=True)
     reference_urls = Column(Text, nullable=True)

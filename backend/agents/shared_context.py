@@ -168,8 +168,8 @@ RULES: List[Rule] = [
     Rule("S8", "STRUCTURE", "auto",
          f"A card's spoken words fit its time: about {LIMITS['words_per_minute']} words per minute of the card's duration, and never more than "
          f"{round(LIMITS['length_tolerance'][1] * 100)}% of that (a 5 minute card holds about {word_budget(5)[0]} words, at most {word_budget(5)[1]}). "
-         f"Fit every agenda item and outcome the card serves into that space: one clear idea, one example, one check. Cut repeats, "
-         f"recaps inside a card, extra examples and restated points. Depth is not length. A teaching card also fills its time: at least "
+         f"Fit every agenda item and outcome the card serves into that space: one clear idea, one example, one check. Be concise: cut repeats, "
+         f"recaps inside a card, extra examples, restated points and warm-up ('Alright, so'); the link to the last card is one short sentence. Depth is not length. A teaching card also fills its time: at least "
          f"{round(LIMITS['length_tolerance'][0] * 100)}% of its budget. If it is short, add teaching (a worked example, a check question, the reason behind a step), never padding."),
     Rule("C1", "STRUCTURE", "review", "The cards agree with each other: the same names, rows, values and results from card to card, a trace that matches its code, a diagram that matches its text, "
                                       "and a term means one thing. Use the class's shared data exactly; never invent other rows or numbers."),

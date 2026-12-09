@@ -81,8 +81,7 @@ def _faq_label(title: str) -> str:
 
 
 def with_class_segments(outline_cards: List[Dict[str, Any]], timing: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The agenda items with the rest of the class around them, so the minutes read aloud add up to the class length: the opening (note, welcome and agenda cards) first, then each
-    program FAQ card under its own name, then the items, then the recap, and whatever time no row claims goes to the last row. Whole minutes that add up exactly (largest remainder)."""
+    """The agenda items with the rest of the class around them, so the minutes read aloud add up: each program FAQ card under its own name, then the items, then the recap, and whatever time no row claims goes to the last row. Whole minutes that add up exactly (largest remainder)."""
     if not timing:
         return timing
     secs = lambda c: float(c.get("duration_sec") or 0) / 60.0
@@ -98,8 +97,7 @@ def with_class_segments(outline_cards: List[Dict[str, Any]], timing: List[Dict[s
             (early_faqs if n < first_teaching else late_faqs).append((_faq_label(c.get("title")), secs(c)))
     recap = sum(secs(c) for c in outline_cards if c.get("card_type") == "recap")
     rows: List[List[Any]] = []                                   # [label, minutes, cards]
-    if opening > 0:
-        rows.append(["Welcome, introductions and agenda" if has_intro else "Welcome back and agenda", opening, []])
+    total -= opening                                             # the welcome is not an agenda topic: it is not a row, and the rows add up to the class without it
     rows += [[name, mins, []] for name, mins in early_faqs]                                      # the program FAQ comes right after the opening
     rows += [[t["item"], float(t["minutes"]), t.get("cards", [])] for t in timing]
     rows += [[name, mins, []] for name, mins in late_faqs]                                       # a FAQ about the topics comes after them, as in the plan

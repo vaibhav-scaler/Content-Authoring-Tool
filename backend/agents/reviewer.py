@@ -53,7 +53,8 @@ LENS_SPECS = {
             "I2: Report pacing problems: the basics explained again at length, or a new idea that arrives with no bridge from what they know.",
             "I3: Examples are realistic enough to feel like real work, not toy cases only.",
             "I4: Each new idea says when to use it and what to do when it fails.",
-            "R9: Depth comes from examples, traces and consequences, never from more paragraphs."
+            "R9: Depth comes from examples, traces and consequences, never from more paragraphs.",
+            "S8: Report padding as a minor finding: a warm-up phrase, a point said twice in other words, a summary of the card inside the card, or stacked analogies. Say where, and what to cut."
         ],
         "max_majors": 1
     },

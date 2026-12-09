@@ -148,6 +148,11 @@ class ScriptCreateRequest(BaseModel):
     learning_outcomes: Optional[str] = Field(None, description="Learning outcomes provided by SME if not set by MO")
     review_lenses: Optional[List[str]] = Field(None, description="The review lenses the SME chose; empty means all four")
     form_started_at: Optional[str] = Field(None, description="When the SME first touched the form (ISO time, UTC); starts the script's clock")
+    prog_language: Optional[str] = Field(None, description="The programming language of the script's code (see agents/script_settings.py); empty means the AI decides from the class")
+    quiz_types: Optional[List[str]] = Field(None, description="The quiz types to use; empty means any")
+    quiz_placement: Optional[str] = Field(None, description="'before' or 'after' the concept a quiz tests; empty means the class's own profile decides")
+    running_example: Optional[str] = Field(None, description="One example to carry through the class")
+    explain_style: Optional[str] = Field(None, description="simple, standard or technical")
 
 # ==============================================================================
 # CARD & OUTLINE SCHEMAS
@@ -184,6 +189,7 @@ class OutlineResponse(BaseModel):
     continuity: Optional[Dict[str, Any]] = None        # the class before this one (and whether its script is approved) and the upcoming classes not to teach
     overlap_analysis: Optional[str] = "No overlap detected with previous/subsequent classes in module."
     agenda_items: Optional[List[str]] = None             # the SME's agenda items, for the Add card form
+    edit_notes: Optional[List[str]] = None                 # what an add or delete did, in plain words, for the screen to say
     instruction_notes: Optional[List[str]] = None          # what the SME asked for in Regenerate outline that could not be done, so the screen can say so
     time_check: Optional[Dict[str, Any]] = None            # do the planned minutes add up to the class length: status ok/under/over and a message saying what to do
     overlap_flags: Optional[List[Dict[str, Any]]] = None   # cards that plan something an earlier or a later class of the module teaches (FR-10)
@@ -195,11 +201,28 @@ class OutlineApprovalRequest(BaseModel):
     revision_feedback: Optional[str] = None
 
 class OutlineCardAddRequest(BaseModel):
-    after_card_index: int = Field(..., description="The new card goes after this card (1 is the first card)")
-    title: str
+    """An extra card the SME adds to the outline. The SME gives the content; the AI only writes the card's plan note from it."""
+    after_card_index: int = Field(..., description="The card the new one goes next to (1 is the first card); `position` says before or after it")
+    position: str = "after"                  # "before" or "after" that card
     card_type: str = "concept"
+    title: Optional[str] = None              # the SME's own title, kept exactly
+    agenda_item: Optional[str] = None        # one of the class's agenda items
+    extra: bool = False                      # true: not an agenda topic
+    learn: Optional[str] = None              # what learners will learn (or, for an announcement or a note, what it says)
+    plan_note: Optional[str] = None          # the draft the SME reviewed and may have edited; empty: it is written from `learn`
     minutes: float = 6
-    agenda_item: Optional[str] = None
+    level: Optional[str] = None              # beginner | bridge | advanced
+    code: bool = False
+    code_note: Optional[str] = None
+    example: Optional[str] = None
+    image_kind: Optional[str] = None         # diagram | image | animation
+    image_note: Optional[str] = None
+    avoid: Optional[str] = None
+    quiz_test: Optional[str] = None
+    quiz_style: Optional[str] = None         # predict | mistake | concept
+    details: Optional[Dict[str, str]] = None # the answers to this kind's own questions (see agents/card_fields.py)
+    confirm_overlap: bool = False            # the SME saw the overlap panel and chose to add the card anyway
+    merge_into: Optional[int] = None         # the SME chose to put the new points on this existing card instead of adding a card
 
 
 class OutlineCardAssistRequest(BaseModel):

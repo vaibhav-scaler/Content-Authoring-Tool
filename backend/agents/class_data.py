@@ -21,8 +21,10 @@ LEVEL: {level}
 AGENDA: {agenda}
 RUNNING EXAMPLE: {running_example}
 CARDS THAT CARRY CODE: {coded}
-
+{settings}
 Rules
+- The SME's settings above win over the agenda and card titles. If the agenda or a card names another language's feature (for example a Java Scanner when the language is Python),
+  write the data in the chosen language and use its closest equivalent (for example input()). Use the chosen running example, not a different one.
 - Use the language the class teaches (SQL: CREATE TABLE and INSERT statements with a one-line platform comment; Python or another language: the variables, lists or dicts the
   code will start from). If the class teaches no particular language, write the data as plain named values.
 - Plain, familiar names (3 to 6 people or items) taken from the running example, and at most 12 rows or values in total.
@@ -50,13 +52,13 @@ def render(story: str, cases: List[str], setup: str) -> str:
 
 
 def make_shared_data(title: str, agendas: List[str], running_example: str, cards: List[Dict[str, Any]], level: Optional[str] = None,
-                     script_id: Optional[int] = None) -> Optional[str]:
+                     script_id: Optional[int] = None, settings: str = "") -> Optional[str]:
     """The class's example data as text, or None when the model could not give it (the cards are then written as before, without a shared dataset)."""
     if not llm_configured():
         return None
     coded = [str(c.get("title") or "") for c in cards if c.get("has_code")]
     prompt = SETUP_TASK.format(title=title, level=level or "as the track says", agenda="; ".join(agendas) or "from the class title",
-                               running_example=running_example or "none: choose one everyday system", coded="; ".join(coded)[:600] or "none")
+                               running_example=running_example or "none: choose one everyday system", coded="; ".join(coded)[:600] or "none", settings=(settings + "\n") if settings else "")
     try:
         got = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1400, temperature=0.3, agent="class_data", script_id=script_id)
     except Exception as e:                      # the writer carries on without it

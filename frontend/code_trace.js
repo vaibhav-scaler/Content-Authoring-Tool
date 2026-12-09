@@ -42,7 +42,13 @@
     var stdout = String(data.stdout || "");
     var last = steps[steps.length - 1];
     var sqlDone = data.kind === "sql" && last.out !== null && last.out !== undefined;     // a SQL walkthrough already ends on its own result step
-    if (!sqlDone) steps.push({ end: true, l: null, note: data.status === "skipped" ? "End of the walkthrough. The code was not run, so there is no output to show." : "The program finished.", vars: last.vars || {}, out: stdout.length });
+    var err = String(data.error || "").trim();
+    var broke = !stdout && !!err && data.status !== "skipped";                      // the program did not compile or crashed before it printed anything
+    var errLine = broke ? (err.match(/\.(?:java|js|c|cpp|cs|go|rs):(\d+)/) || [])[1] : null;
+    if (broke) stdout = err.split("\n").slice(0, 3).join("\n");
+    if (!sqlDone) steps.push({ end: true, l: errLine ? [Number(errLine), Number(errLine)] : null,
+      note: broke ? "The program stops here with an error, so it never runs and prints nothing. The message below is what the compiler says." :
+        data.status === "skipped" ? "End of the walkthrough. The code was not run, so there is no output to show." : "The program finished.", vars: last.vars || {}, out: stdout.length });
     var idx = 0, timer = null, speed = 1100;
 
     root.className = (root.className + " ct").trim();

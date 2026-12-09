@@ -48,7 +48,7 @@ jobs = JobGuard()
 # a diagram is regenerated one at a time per diagram.
 _ROUTES = [
     (re.compile(r"^/api/scripts/(\d+)/outline(?:/action|/card-assist)?$"), "outline"),
-    (re.compile(r"^/api/scripts/(\d+)/(?:generate-section|draft-all|chat-assist|review|review/apply|cards/\d+/quiz/regenerate)$"), "cards"),
+    (re.compile(r"^/api/scripts/(\d+)/(?:generate-section|draft-all|chat-assist|review|review/apply|cards/\d+/quiz/regenerate|cards/\d+/quiz|cards/\d+/visual)$"), "cards"),
     (re.compile(r"^/api/scripts/(\d+)/setup/generate$"), "setup"),
     (re.compile(r"^/api/scripts/(\d+)/generate-assignments$"), "assignments"),
     (re.compile(r"^/api/scripts/(\d+)/visuals/([^/]+)/regenerate$"), "visual"),

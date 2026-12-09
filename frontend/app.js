@@ -200,7 +200,7 @@ liveHub.on(async (arrived) => {
   const open = (id) => { const el = document.getElementById(id); return !!el && !el.classList.contains("hidden"); };
   const CURRICULUM = /^(Class|Module|Track|Program|Syllabus)/i;
   const SCRIPTS = /script|GTG|sign-off|outline|cards|card|quiz|review|changes|submitted|visual|setup|assignment/i;
-  if (hit(/outline|cards|ai review|card revised|quiz regenerated|visual regenerated|setup checklist|details filled|assignments|script initialized|chat/i)) loadApiUsageData();     // the cost badge
+  if (hit(/outline|cards|ai review|card revised|quiz regenerated|quiz added|visual added|visual regenerated|setup checklist|details filled|assignments|script initialized|chat/i)) loadApiUsageData();     // the cost badge
   if (hit(/GTG|sign-off|Approved Script Edited/i)) {                     // an approval changes the turnaround figures
     if (open("adminTabTat")) renderTatPanel("tatAdmin", true);
     if (open("pmPane-turnaround")) renderTatPanel("tatPm", true);
@@ -365,6 +365,8 @@ function setupEventListeners() {
   document.getElementById("initScriptBtn")?.addEventListener("click", onInitScript);
   document.getElementById("outlineGtgBtn")?.addEventListener("click", onOutlineGtg);
   document.getElementById("outlineReviewedBox")?.addEventListener("change", syncOutlineReviewGate);
+  document.getElementById("outlineAddCardBtn")?.addEventListener("click", () => openAddOutlineCard());
+  initScriptSettingsForm();
   document.getElementById("outlineRethinkBtn")?.addEventListener("click", onOutlineRethink);
   document.getElementById("draftAllBtn")?.addEventListener("click", onDraftAllRemaining);
   document.getElementById("exportMdBtn")?.addEventListener("click", onExportMarkdown);
@@ -894,8 +896,13 @@ async function loadAccessRequests() {
 
 window.decideAccess = async function (userId, approve) {
   const row = document.querySelector(`#adminAccessList .ar-row[data-id="${userId}"]`);
-  const body = approve ? { role: row?.querySelector(".ar-role")?.value } : { reason: (prompt("Reason for not approving (optional)") || "") };
-  if (!approve && body.reason === null) return;
+  let body;
+  if (approve) body = { role: row?.querySelector(".ar-role")?.value };
+  else {
+    const reason = await askForText({ title: "Not approving this request", hint: "You can give the person a reason, or leave this empty.", placeholder: "Reason", okLabel: "Not approve", rows: 3 });
+    if (reason === null) return;
+    body = { reason: reason.trim() };
+  }
   try {
     const res = await fetch(`${API_BASE}/auth/access-requests/${userId}/${approve ? "approve" : "reject"}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!res.ok) { const d = await res.json().catch(() => ({})); showNotice(d.detail || "Could not save that decision."); return; }
@@ -1305,10 +1312,10 @@ window.shareScriptLink = function (scriptId, evt) {
     navigator.clipboard.writeText(url).then(() => {
       showNotice("Share link copied.");
     }).catch(() => {
-      prompt("Copy script link:", url);
+      askForText({ title: "Copy the script link", hint: "Select the link and copy it.", okLabel: "Close", rows: 2, value: url });
     });
   } else {
-    prompt("Copy script link:", url);
+    askForText({ title: "Copy the script link", hint: "Select the link and copy it.", okLabel: "Close", rows: 2, value: url });
   }
 };
 
@@ -1701,6 +1708,7 @@ window.smeReviseScript = async function (id) {
     code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
     document.getElementById("referenceUrls").value = d.reference_urls || "";
     document.getElementById("apiDocs").value = d.api_docs || "";
+    await initScriptSettingsForm(); showScriptSettings(d.settings);
     [trackSel, modSel, classSel].forEach(el => { el.disabled = true; });
     smeRevising = d;
     document.getElementById("smeReviseTitle").textContent = d.class_title;
@@ -2395,6 +2403,7 @@ async function onInitScript() {
         content_mix_beginner: mixBeg,
         content_mix_advanced: 100 - mixBeg,
         code_ratio: codeRatio,
+        ...readScriptSettings(),
         additional_resources: (refUrls || directives || ""),
         api_docs: apiDocs,
         reference_urls: refUrls,
@@ -2453,6 +2462,7 @@ function renderOutlineGate(outlineData) {
 
   const minsElem = document.getElementById("outlineTotalMins");
   if (minsElem) minsElem.textContent = outlineData.total_duration_mins ? outlineData.total_duration_mins.toFixed(1) : "90.0";
+  window.__outlineTimeCheck = outlineData.time_check || null;       // the Approve button asks first when the class is over or under its length
   document.getElementById("outlineTimeCheck")?.remove();
   { const box = document.getElementById("outlineReviewedBox"); if (box) { box.checked = outlineReviewedScript === currentScriptId; syncOutlineReviewGate(); } }
   if (outlineData.time_check && outlineData.time_check.status !== "ok") {
@@ -2539,7 +2549,6 @@ function renderOutlineGate(outlineData) {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
             Chat
           </button>
-          <button type="button" class="btn btn-edit" onclick="openAddOutlineCard(${c.card_index})" title="Add a card of your own after Card ${c.card_index}">+ Add below</button>
           ${outlineCardIsProtected(c) ? "" : `<button type="button" class="btn btn-edit btn-delete-card" onclick="deleteOutlineCard(${c.card_index})" title="Delete Card ${c.card_index}">Delete</button>`}
         </div>
       </div>
@@ -2809,15 +2818,41 @@ function showOutlineAfterEdit(data) {
   renderOutlineGate(data);
 }
 
+// After an add or a delete on the outline: what was done, and, when the class is now over or under the length that was chosen, how many minutes to move.
+function reportOutlineChange(data) {
+  const parts = [];
+  (data.edit_notes || []).forEach(n => parts.push(n));
+  if (data.time_check && data.time_check.status !== "ok") parts.push(data.time_check.message);
+  if (parts.length) alert(parts.join("\n\n"));
+}
+
 async function deleteOutlineCard(cardIndex) {
   const card = (currentOutlineCards || []).find(c => c.card_index === cardIndex);
-  if (!confirm(`Delete Card ${cardIndex}${card ? ` "${card.title}"` : ""}? Its minutes go to the other cards so the class keeps its length.`)) return;
+  const name = card ? ` "${card.title}"` : "";
+  let preview = null;
+  try {
+    const pr = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards/${cardIndex}/delete-preview`);
+    if (pr.ok) preview = await pr.json();
+  } catch (e) { /* the plain confirm below still works */ }
+  const related = (preview && preview.related) || [];
+  const images = (preview && preview.images) || [];
+  const bare = (preview && preview.uncovered_agenda_items) || [];
+  let message = `Delete Card ${cardIndex}${name}?`;
+  if (related.length || images.length) {
+    message += `\n\nWarning: if you delete this card, the content related to it will also be deleted:`;
+    related.forEach(r => { message += `\n- Card ${r.card_index} "${r.title}" (${r.reason})`; });
+    images.forEach(i => { message += `\n- the image planned for it${i.title ? ` ("${i.title}")` : ""}`; });
+  }
+  if (bare.length) message += `\n\nThese agenda items will have no teaching card of their own:\n- ${bare.join("\n- ")}\n"Fix these automatically" would plan a new card for them; to drop a topic for good, remove it from the agenda.`;
+  message += `\n\nThe freed minutes go to the other cards so the class keeps its length.`;
+  if (!confirm(message)) return;
   try {
     showLoader(`Deleting Card ${cardIndex}...`);
-    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards/${cardIndex}`, { method: "DELETE" });
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards/${cardIndex}?with_related=${related.length ? "true" : "false"}`, { method: "DELETE" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "Could not delete the card");
     showOutlineAfterEdit(data);
+    reportOutlineChange(data);
   } catch (err) {
     alert("Could not delete the card: " + (err.message || err));
   } finally {
@@ -2827,71 +2862,262 @@ async function deleteOutlineCard(cardIndex) {
 window.deleteOutlineCard = deleteOutlineCard;
 
 // A small form: title, kind of card, which agenda item it is for, and its minutes. The card goes right after the card whose button was clicked.
-async function openAddOutlineCard(afterIndex) {
-  let agendaItems = [];
+// "Add extra card" (top of the outline): the SME says where the card goes and what it should cover; the AI writes the whole outline card from that and it is added at once. Changes after that are made on
+// the card itself (Edit, Chat, Delete), and an Undo is offered right after the add. The kinds and their labels come from the server (GET /api/outline/card-kinds).
+const NOTE_KINDS = ["announcement", "instructor_note", "custom"];
+
+function addCardPlaces() {
+  const cards = currentOutlineCards || [];
+  const phase = c => String(c.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_");
+  let open = 0;
+  while (open < cards.length && ["instructor_note", "welcome", "agenda", "faq"].includes(phase(cards[open]))) open++;
+  const hasRecap = cards.length && phase(cards[cards.length - 1]) === "recap";
+  const lastTeaching = cards.length - (hasRecap ? 1 : 0);
+  return { cards, after: cards.filter(c => c.card_index >= open && c.card_index <= lastTeaching), before: cards.filter(c => c.card_index >= open + 1 && c.card_index <= cards.length) };
+}
+
+// A notice that stays until it is closed, with an Undo for an add: it takes the new card out again and gives the class back exactly as it was
+function showOutlineToast(messages, undoIndex) {
+  document.getElementById("outlineToast")?.remove();
+  const box = document.createElement("div");
+  box.id = "outlineToast";
+  box.style.cssText = "position:fixed;right:20px;bottom:20px;max-width:460px;z-index:10000;background:var(--bg-card,#fff);border:1px solid var(--border-color,#cbd5e1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.25);padding:14px 16px;font-size:0.86rem;line-height:1.45;";
+  box.innerHTML = messages.map(m => `<div style="margin-bottom:8px;">${escapeHtml(m)}</div>`).join("") +
+    `<div style="display:flex;gap:8px;justify-content:flex-end;">${undoIndex ? `<button type="button" class="btn btn-secondary" data-t="undo">Undo</button>` : ""}<button type="button" class="btn btn-primary" data-t="close">OK</button></div>`;
+  document.body.appendChild(box);
+  box.addEventListener("click", async (e) => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (t === "close") box.remove();
+    if (t === "undo") {
+      box.remove();
+      try {
+        showLoader("Taking the card out...");
+        const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards/${undoIndex}?with_related=false&rebalance=false`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not undo");
+        showOutlineAfterEdit(data);
+      } catch (err) { alert("The card was not removed: " + (err.message || err)); } finally { hideLoader(); }
+    }
+  });
+}
+
+async function openAddOutlineCard() {
+  let kinds = null;
   try {
-    const r = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline`);
-    if (r.ok) agendaItems = (await r.json()).agenda_items || [];
-  } catch (e) { /* the form still works without the list */ }
+    const r2 = await fetch(`${API_BASE}/outline/card-kinds`);
+    if (r2.ok) kinds = await r2.json();
+  } catch (e) { /* handled below */ }
+  if (!kinds) { alert("The card kinds could not be loaded. Refresh the page and try again."); return; }
+  const places = addCardPlaces();
+  if (!places.after.length) { alert("This outline has no place for an extra card yet."); return; }
+  const cardLabel = c => `Card ${c.card_index}: ${String(c.title).length > 60 ? String(c.title).slice(0, 57) + "..." : c.title}`;
+  const target = window.__outlineTimeCheck ? window.__outlineTimeCheck.target : null;
+  const used = (currentOutlineCards || []).reduce((a, c) => a + (c.duration_mins || 0), 0);
   const wrap = document.createElement("div");
   wrap.className = "ask-overlay";
-  wrap.innerHTML = `<div class="ask-box" role="dialog" aria-modal="true" aria-label="Add a card">
-    <h3>Add a card after Card ${afterIndex}</h3>
-    <p>The other cards give up a little time so the class keeps its length.</p>
-    <label class="ask-label">Title</label>
-    <input type="text" class="ask-input" data-f="title" maxlength="140" placeholder="For example: Build a pizza order in JSON">
+  wrap.innerHTML = `<div class="ask-box wide" role="dialog" aria-modal="true" aria-label="Add an extra card">
+    <h3>Add an extra card</h3>
+    <div data-v="form">
+    <p>Say where it goes and what it should cover. The AI writes the card and adds it. You can change it afterwards with the card's Edit and Chat, or undo the add.</p>
+    <label class="ask-label">Where does it go?</label>
+    <div style="display:flex;gap:16px;margin-bottom:6px;"><label><input type="radio" name="addpos" data-f="pos" value="before"> Before</label><label><input type="radio" name="addpos" data-f="pos" value="after" checked> After</label></div>
+    <select class="ask-input" data-f="ref"></select>
     <label class="ask-label">Kind of card</label>
-    <select class="ask-input" data-f="type"><option value="concept">Concept</option><option value="walkthrough">Walkthrough</option><option value="problem">Problem</option><option value="quiz">Quiz</option><option value="announcement">Announcement</option><option value="instructor_note">Instructor note</option><option value="custom">Custom section</option></select>
-    <label class="ask-label">Agenda item it is for</label>
-    <select class="ask-input" data-f="item"><option value="">None</option>${agendaItems.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a.length > 90 ? a.slice(0, 87) + "..." : a)}</option>`).join("")}</select>
-    <label class="ask-label">Minutes</label>
-    <input type="number" class="ask-input" data-f="minutes" min="2" max="10" step="0.5" value="6">
+    <select class="ask-input" data-f="type">${Object.entries(kinds).map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`).join("")}</select>
+    <label class="ask-label">Minutes for this card</label>
+    <input type="number" class="ask-input" data-f="minutes" step="0.5">
+    <div data-f="timeline" style="font-size:0.8rem;color:var(--text-muted);margin:2px 0 8px;"></div>
+    <div data-f="levelbox"><label class="ask-label">Level</label>
+      <select class="ask-input" data-f="level"><option value="beginner">Beginner</option><option value="advanced">Advanced</option></select></div>
+    <label class="ask-label" data-f="learnlabel"></label>
+    <textarea class="ask-input" data-f="learn" rows="5" maxlength="1500"></textarea>
+    <label class="ask-label">Title</label>
+    <input type="text" class="ask-input" data-f="title" maxlength="140">
     <div class="ask-error hidden" role="alert"></div>
-    <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="ok">Add card</button></div>
+    <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="add">Add card</button></div>
+    </div>
+    <div data-v="overlap" class="hidden"></div>
   </div>`;
   document.body.appendChild(wrap);
   const f = (k) => wrap.querySelector(`[data-f="${k}"]`);
   const err = wrap.querySelector(".ask-error");
+  const showErr = (text) => { err.textContent = text; err.classList.toggle("hidden", !text); };
   const close = () => wrap.remove();
-  f("type").addEventListener("change", () => {          // an announcement, a note or a custom section is short and is not about an agenda item
-    const note = ["announcement", "instructor_note", "custom"].includes(f("type").value);
-    f("item").value = ""; f("minutes").min = note ? 1 : 2; f("minutes").max = note ? 3 : 10; f("minutes").value = note ? 2 : 6;
-  });
+  const posValue = () => wrap.querySelector('[data-f="pos"]:checked').value;
+  const kind = () => kinds[f("type").value];
+  const isNote = () => NOTE_KINDS.includes(f("type").value);
+
+  function fillRef() {                                   // only places the class allows: after the agenda card and before the recap
+    const list = posValue() === "before" ? places.before : places.after;
+    const keep = f("ref").value;
+    f("ref").innerHTML = list.map(c => `<option value="${c.card_index}">${escapeHtml(cardLabel(c))}</option>`).join("");
+    f("ref").value = list.some(c => String(c.card_index) === keep) ? keep : String(list[list.length - 1].card_index);
+    const near = list.find(c => String(c.card_index) === f("ref").value);             // the level starts as the level of the card at that place (a step-up card counts as beginner)
+    if (near) f("level").value = near.level === "advanced" ? "advanced" : "beginner";
+  }
+  function showTime() {
+    const m = parseFloat(f("minutes").value) || 0;
+    f("timeline").textContent = target ? `The class is at ${used.toFixed(1)} of ${target} min. Adding ${m} min makes it ${(used + m).toFixed(1)}${used + m > target + 0.5 ? ", which is over: you will be told how much to take off other cards." : "."}` : "";
+  }
+  function onKind() {
+    const k = kind(), note = isNote();
+    f("levelbox").classList.toggle("hidden", note);
+    f("minutes").min = k.minutes[0]; f("minutes").max = k.minutes[1]; f("minutes").value = k.minutes[2];
+    f("learnlabel").textContent = k.covers_label; f("learn").placeholder = k.covers_placeholder;
+    f("title").placeholder = note ? "Your title for this section" : "Leave empty and the AI will name the card";
+    showTime();
+  }
+  wrap.querySelectorAll('[data-f="pos"]').forEach(r => r.addEventListener("change", fillRef));
+  f("minutes").addEventListener("input", showTime); f("type").addEventListener("change", onKind);
+  fillRef(); onKind();
+
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  const showView = (v) => { wrap.querySelector('[data-v="form"]').classList.toggle("hidden", v !== "form"); wrap.querySelector('[data-v="overlap"]').classList.toggle("hidden", v !== "overlap"); };
+  let lastBody = null;
+
+  // sends the card; a repeat found by the server comes back as a panel with the SME's choices
+  async function submitCard(body, merged) {
+    try {
+      showLoader(isNote() ? "Adding the card..." : (body.confirm_overlap || body.merge_into ? "Adding..." : "Writing the card..."));
+      const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.detail && Array.isArray(data.detail.overlaps)) { hideLoader(); return showOverlap(data.detail, body); }
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : (res.status === 409 ? "The card was stopped because it may repeat something, but this page could not show it. Refresh the page (Cmd+Shift+R) and try again." : `Could not add the card (the server answered ${res.status}). Refresh the page and try again.`));
+      close();
+      showOutlineAfterEdit(data);
+      const messages = [...(data.edit_notes || [])];
+      if (data.time_check && data.time_check.status !== "ok") messages.push(data.time_check.message);
+      showOutlineToast(messages, body.merge_into ? null : body.after_card_index - (body.position === "before" ? 1 : 0) + 1);
+    } catch (e2) { showView("form"); showErr(e2.message || String(e2)); } finally { hideLoader(); }
+  }
+
+  function showOverlap(detail, body) {
+    const draft = detail.draft || {};
+    const firstCard = detail.overlaps.find(o => o.kind === "card");
+    const rows = detail.overlaps.map(o => `<li style="margin-bottom:6px;"><strong>${o.kind === "class" ? `Class ${o.number}` : `Card ${o.card_index}`} "${escapeHtml(o.title || "")}"</strong><br><span style="color:var(--text-muted);">${escapeHtml(o.reason || "")}</span></li>`).join("");
+    const box = wrap.querySelector('[data-v="overlap"]');
+    box.innerHTML = `<div style="padding:10px 12px;border-radius:8px;background:#fef3c7;border:1px solid #f59e0b;color:#78350f;margin-bottom:10px;"><strong>This card may repeat something that is already planned.</strong></div>
+      <ul style="padding-left:18px;margin:0 0 10px;font-size:0.88rem;">${rows}</ul>
+      <p style="font-size:0.84rem;margin:0 0 6px;"><strong>The card the AI wrote:</strong> ${escapeHtml(draft.title || "")}</p>
+      <p style="font-size:0.84rem;color:var(--text-muted);margin:0 0 12px;">${escapeHtml(draft.plan_note || "")}</p>
+      <div class="ask-actions" style="flex-wrap:wrap;"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-secondary" data-act="change">Change my instruction</button>
+      ${firstCard ? `<button type="button" class="btn btn-secondary" data-act="merge">Add to Card ${firstCard.card_index} instead</button>` : ""}<button type="button" class="btn btn-primary" data-act="anyway">Add anyway</button></div>`;
+    box.dataset.merge = firstCard ? firstCard.card_index : "";
+    box._draft = draft; box._body = body;
+    showView("overlap");
+  }
+
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
   wrap.addEventListener("click", async (e) => {
     const act = e.target.dataset && e.target.dataset.act;
     if (act === "cancel" || e.target === wrap) return close();
-    if (act !== "ok") return;
-    const title = f("title").value.trim();
-    if (!title) { err.textContent = "Give the card a title."; err.classList.remove("hidden"); f("title").focus(); return; }
-    close();
-    try {
-      showLoader("Adding the card...");
-      const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ after_card_index: afterIndex, title, card_type: f("type").value, minutes: parseFloat(f("minutes").value) || 6, agenda_item: f("item").value || null })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not add the card");
-      showOutlineAfterEdit(data);
-    } catch (e2) {
-      alert("Could not add the card: " + (e2.message || e2));
-    } finally {
-      hideLoader();
+    const panel = wrap.querySelector('[data-v="overlap"]');
+    if (act === "change") { showView("form"); return f("learn").focus(); }
+    if (act === "anyway" || act === "merge") {
+      const d = panel._draft || {};
+      const body = { ...panel._body, title: d.title || panel._body.title, plan_note: d.plan_note, details: d.details || {}, agenda_item: d.agenda_item || null };
+      if (act === "anyway") body.confirm_overlap = true; else body.merge_into = Number(panel.dataset.merge);
+      return submitCard(body);
     }
+    if (act !== "add") return;
+    const body = {
+      after_card_index: Number(f("ref").value), position: posValue(), card_type: f("type").value, title: f("title").value.trim() || null,
+      learn: f("learn").value.trim(), minutes: parseFloat(f("minutes").value) || kind().minutes[2],
+      level: isNote() ? null : f("level").value
+    };
+    if (isNote() && !body.title) { showErr("Give the section a title."); return; }
+    if (!body.learn || (!isNote() && body.learn.split(/\s+/).filter(Boolean).length < 3)) { showErr(isNote() ? "Write what it says." : "Say what this card should cover, in at least one clear sentence."); return; }
+    showErr("");
+    return submitCard(body);
   });
-  f("title").focus();
+  f("learn").focus();
 }
 window.openAddOutlineCard = openAddOutlineCard;
 
+// ---- the script settings on the class inputs form: the lists come from the server (GET /api/script-settings/options), so they are defined in one place ----------------------------------
+async function initScriptSettingsForm() {
+  const lang = document.getElementById("progLanguage");
+  if (!lang || lang.dataset.ready) return;
+  try {
+    const res = await fetch(`${API_BASE}/script-settings/options`);
+    if (!res.ok) return;
+    const o = await res.json();
+    lang.insertAdjacentHTML("beforeend", o.languages.map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join(""));
+    document.getElementById("explainStyle").insertAdjacentHTML("beforeend", o.styles.map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join(""));
+    document.getElementById("quizTypes").innerHTML = o.quiz_types.map(([k, v]) => `<label><input type="checkbox" name="quizType" value="${k}"> ${escapeHtml(v)}</label>`).join("");
+    document.getElementById("quizPlacement").innerHTML = o.placements.map(([k, v]) => `<label><input type="radio" name="quizPlacement" value="${k}"> ${escapeHtml(v)}</label>`).join("");
+    lang.dataset.ready = "1";
+  } catch (e) { /* the form still works without the settings */ }
+}
+
+// what the SME chose, as the server takes it (empty choices are left out: the tool decides those)
+function readScriptSettings() {
+  const v = id => (document.getElementById(id)?.value || "").trim();
+  return {
+    prog_language: v("progLanguage") || null,
+    quiz_types: [...document.querySelectorAll('input[name="quizType"]:checked')].map(x => x.value),
+    quiz_placement: document.querySelector('input[name="quizPlacement"]:checked')?.value || null,
+    running_example: v("runningExample") || null,
+    explain_style: v("explainStyle") || null
+  };
+}
+
+function showScriptSettings(s) {
+  s = s || {};
+  const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ""; };
+  set("progLanguage", s.language); set("runningExample", s.example); set("explainStyle", s.style);
+  document.querySelectorAll('input[name="quizType"]').forEach(x => { x.checked = (s.quiz_types || []).includes(x.value); });
+  document.querySelectorAll('input[name="quizPlacement"]').forEach(x => { x.checked = s.placement === x.value; });
+}
+
+// Change the script-wide settings of an existing script. They are used from now on; cards already written are not rewritten.
+async function openScriptSettings() {
+  if (!currentScriptId) return;
+  let opts, cur;
+  try {
+    const [a, b] = await Promise.all([fetch(`${API_BASE}/script-settings/options`), fetch(`${API_BASE}/scripts/${currentScriptId}/inputs`)]);
+    if (!a.ok || !b.ok) throw new Error("load");
+    opts = await a.json(); cur = (await b.json()).settings || {};
+  } catch (e) { alert("Could not load the script settings. Please try again."); return; }
+  const sel = (id, label, list, val, ph) => `<label class="ss-field"><span>${label}</span><select id="${id}"><option value="">${ph}</option>${list.map(([k, v]) => `<option value="${k}"${val === k ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>`;
+  const wrap = document.createElement("div");
+  wrap.className = "ask-overlay";
+  wrap.innerHTML = `<div class="ask-box wide" role="dialog" aria-modal="true" aria-label="Script settings">
+    <h3>Script settings</h3><p>Used for every card you write or make again from now on. Cards already written stay as they are.</p>
+    <div class="ss-grid">${sel("ssLang", "Programming language", opts.languages, cur.language, "Choose a programming language")}${sel("ssStyle", "Explanation style", opts.styles, cur.style, "Choose an explanation style")}</div>
+    <div class="ss-field"><span>Quiz types</span><div class="ss-checks">${opts.quiz_types.map(([k, v]) => `<label><input type="checkbox" name="ssQuizType" value="${k}"${(cur.quiz_types || []).includes(k) ? " checked" : ""}> ${escapeHtml(v)}</label>`).join("")}</div></div>
+    <div class="ss-field"><span>Quiz placement</span><div class="ss-checks">${opts.placements.map(([k, v]) => `<label><input type="radio" name="ssPlacement" value="${k}"${cur.placement === k ? " checked" : ""}> ${escapeHtml(v)}</label>`).join("")}</div></div>
+    <label class="ss-field"><span>Running example</span><input id="ssExample" type="text" maxlength="400" value="${escapeHtml(cur.example || "")}" placeholder="For example: an ATM receipt"></label>
+    <div id="ssError" style="color:#b91c1c;font-size:0.88rem;min-height:1.2em;"></div>
+    <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="ok">Save settings</button></div></div>`;
+  document.body.appendChild(wrap);
+  const done = () => wrap.remove();
+  wrap.addEventListener("keydown", e => { if (e.key === "Escape") done(); });
+  wrap.addEventListener("click", async e => {
+    const act = e.target.dataset && e.target.dataset.act;
+    if (act === "cancel" || e.target === wrap) return done();
+    if (act !== "ok") return;
+    const v = id => (wrap.querySelector("#" + id)?.value || "").trim();
+    const body = { prog_language: v("ssLang") || null, explain_style: v("ssStyle") || null, running_example: v("ssExample") || null,
+      quiz_types: [...wrap.querySelectorAll('input[name="ssQuizType"]:checked')].map(x => x.value), quiz_placement: wrap.querySelector('input[name="ssPlacement"]:checked')?.value || null };
+    e.target.disabled = true;
+    try {
+      const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { wrap.querySelector("#ssError").textContent = typeof d.detail === "string" ? d.detail : "Could not save the settings."; e.target.disabled = false; return; }
+      done(); showOutlineToast([d.message || "Saved."]);
+    } catch (err) { wrap.querySelector("#ssError").textContent = "Could not reach the server. Please try again."; e.target.disabled = false; }
+  });
+}
+
 // A box with room to write: the browser's one-line prompt() is too small for instructions to the Outliner.
-function askForText({ title, hint, placeholder, okLabel = "Apply" }) {
+function askForText({ title, hint, placeholder, okLabel = "Apply", rows = 7, value = "" }) {
   return new Promise(resolve => {
     const wrap = document.createElement("div");
     wrap.className = "ask-overlay";
     wrap.innerHTML = `<div class="ask-box" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
       <h3>${escapeHtml(title)}</h3><p>${escapeHtml(hint)}</p>
-      <textarea rows="7" placeholder="${escapeHtml(placeholder)}"></textarea>
+      <textarea rows="${rows}" placeholder="${escapeHtml(placeholder || "")}">${escapeHtml(value)}</textarea>
       <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="ok">${escapeHtml(okLabel)}</button></div></div>`;
     document.body.appendChild(wrap);
     const box = wrap.querySelector("textarea");
@@ -2959,6 +3185,8 @@ function resetOutlineReview() {
 async function onOutlineGtg() {
   const reviewed = document.getElementById("outlineReviewedBox");
   if (reviewed && !reviewed.checked) { alert("This outline is an AI-generated draft. Read every card, edit what needs it, tick \"I have read every card and checked the outline myself\", then approve."); return; }
+  const tc = window.__outlineTimeCheck;
+  if (tc && tc.status !== "ok" && !confirm(tc.message + "\n\nApprove the outline anyway?")) return;
   if (!confirm("Are you sure you want to approve the Outline (GTG) and start drafting Card 1?")) return;
   try {
     showLoader("Locking Outline [GTG] & Drafting Card 1 with Claude Sonnet...");
@@ -3061,7 +3289,12 @@ async function advanceNextCard(targetCardIndex) {
     return;
   }
 
-  if (!confirm(`Are you sure you want to generate Card ${targetCardIndex}?`)) return;
+  let agendaWarn = "";
+  try {                                                         // the agenda names another language than the one chosen in the settings: say so before the card is written
+    const inp = await fetch(`${API_BASE}/scripts/${currentScriptId}/inputs`);
+    if (inp.ok) agendaWarn = ((await inp.json()).agenda_notice || "");
+  } catch (e) { /* the warning is only a help; writing goes on without it */ }
+  if (!confirm((agendaWarn ? agendaWarn + "\n\nPress Cancel to fix the agenda items first, or OK to write the card anyway.\n\n" : "") + `Are you sure you want to generate Card ${targetCardIndex}?`)) return;
 
   try {
     showLoader(`Drafting Card ${targetCardIndex} with Claude Sonnet...`);
@@ -3069,6 +3302,7 @@ async function advanceNextCard(targetCardIndex) {
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${targetCardIndex}&end_card=${targetCardIndex}&section_id=${secId}`, {
       method: "POST"
     });
+    const wrote = res.ok ? await res.clone().json().catch(() => ({})) : {};
     await loadScriptStudioView();
     updateSectionGateState();
     if (!res.ok) alert(`Card ${targetCardIndex} could not be written.\n\n` + await responseProblem(res));
@@ -3496,6 +3730,7 @@ function formatQuiz(q, cardIndex) {
     `<span class="quiz2-state ${approved ? "ok" : ""}">${approved ? "Approved" : "Not approved yet"}</span>` +
     `<button type="button" class="quiz2-toggle" onclick="openQuizEditor(${Number(cardIndex)})">Edit</button>` +
     `<button type="button" class="quiz2-toggle" onclick="regenerateQuiz(${Number(cardIndex)})">Regenerate</button>` +
+    `<button type="button" class="quiz2-toggle" onclick="deleteCardQuiz(${Number(cardIndex)})" title="Take this quiz off the card. The text and the picture stay.">Delete quiz</button>` +
     `<button type="button" class="quiz2-toggle" onclick="approveQuiz(${Number(cardIndex)}, ${approved ? "false" : "true"})">${approved ? "Undo approval" : "Approve quiz"}</button>`;
   const opts = v.options.map(o => {
     const answer = o.correct ? `<div class="quiz2-ans"><span class="quiz2-tag">&#10003; Correct answer</span></div>`
@@ -3579,7 +3814,7 @@ async function approveQuiz(cardIndex, approved) {
 }
 
 async function regenerateQuiz(cardIndex) {
-  const instruction = prompt("Make a new quiz for this card.\nAnything it should do differently? (optional, for example: test the difference between X and Y)", "");
+  const instruction = await askForText({ title: "Make a new quiz for this card", hint: "Say what it should do differently, or leave this empty to just make a new one.", placeholder: "For example: test the difference between X and Y", okLabel: "Make quiz", rows: 3 });
   if (instruction === null) return;
   try {
     showLoader("Making a new quiz...");
@@ -3588,6 +3823,65 @@ async function regenerateQuiz(cardIndex) {
   } catch (err) {
     alert("The quiz was not changed. " + err.message);
   } finally { hideLoader(); }
+}
+
+// ---- a card's parts are independent: add or delete its quiz or its picture without touching its text -----------------------------------------
+async function deleteCardQuiz(cardIndex) {
+  if (!confirm(`Delete the quiz on Card ${cardIndex}?\n\nThe card's text and picture stay as they are.`)) return;
+  try {
+    showLoader("Deleting the quiz...");
+    await quizApi(cardIndex, "", "DELETE");
+    await reloadCards();
+    await refreshStatusAfterEdit();
+  } catch (err) { alert("The quiz was not deleted. " + err.message); } finally { hideLoader(); }
+}
+
+async function addCardQuiz(cardIndex) {
+  const instruction = await askForText({ title: `Add a quiz to Card ${cardIndex}`, hint: "It has four options and one right answer, and tests what this card teaches. Say what it should ask about, or leave this empty.", placeholder: "For example: test the difference between X and Y", okLabel: "Add quiz", rows: 3 });
+  if (instruction === null) return;
+  try {
+    showLoader("Making the quiz...");
+    await quizApi(cardIndex, "", "POST", { instruction: instruction.trim() || null });
+    await reloadCards();
+    await refreshStatusAfterEdit();
+  } catch (err) { alert("The quiz was not added. " + err.message); } finally { hideLoader(); }
+}
+
+async function cardVisualApi(cardIndex, method, body) {
+  const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${cardIndex}/visual`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `the server answered ${res.status}`);
+  return data;
+}
+
+async function deleteCardVisual(cardIndex) {
+  if (!confirm(`Delete the picture on Card ${cardIndex}?\n\nThe card's text and quiz stay as they are.`)) return;
+  try {
+    showLoader("Deleting the picture...");
+    await cardVisualApi(cardIndex, "DELETE");
+    await reloadCards();
+    await refreshStatusAfterEdit();
+  } catch (err) { alert("The picture was not deleted. " + err.message); } finally { hideLoader(); }
+}
+
+async function addCardVisual(cardIndex) {
+  const text = await askForText({
+    title: `Add an image to Card ${cardIndex}`,
+    hint: "Say what it should show. Start with \"animation:\" or \"picture:\" to choose that kind; otherwise a flow diagram is drawn. Leave it empty to show the card's main idea. The card's text and quiz are not changed.",
+    placeholder: "For example: animation: a loop going round three times",
+    okLabel: "Add image"
+  });
+  if (text === null) return;
+  let kind = "diagram", prompt = text.trim();
+  const m = prompt.match(/^(animation|picture|image|diagram)\s*:\s*/i);
+  if (m) { kind = m[1].toLowerCase() === "picture" ? "image" : m[1].toLowerCase(); prompt = prompt.slice(m[0].length).trim(); }
+  try {
+    showLoader("Making the image...");
+    const r = await cardVisualApi(cardIndex, "POST", { kind, prompt: prompt || null });
+    await reloadCards();
+    await refreshStatusAfterEdit();
+    if (r.warning) alert(r.warning);
+  } catch (err) { alert("The image was not added. " + err.message); } finally { hideLoader(); }
 }
 
 function openQuizEditor(cardIndex) {
@@ -3684,6 +3978,10 @@ function openQuizEditor(cardIndex) {
 
 window.openQuizEditor = openQuizEditor;
 window.regenerateQuiz = regenerateQuiz;
+window.deleteCardQuiz = deleteCardQuiz;
+window.addCardQuiz = addCardQuiz;
+window.deleteCardVisual = deleteCardVisual;
+window.addCardVisual = addCardVisual;
 window.approveQuiz = approveQuiz;
 
 // ---- the class clock: where every card sits on the clock, and whether its words fit its time -----------------------------------------------------
@@ -3830,7 +4128,7 @@ async function ceRun(btn) {
     p.output.innerHTML = codeRunHtml(data.code_run, p.index, false) +
       (edited ? `<div style="padding: 0 14px 8px; font-size: 0.74rem; color: #fbbf24;">This is the result of the code in the editor. Press "Save changes" to keep it.</div>` : "");
     const run = data.code_run || {};
-    p.trace.innerHTML = run.trace ? `<div class="code-trace" style="border-top: 1px solid #334155;" data-trace="${escapeHtml(JSON.stringify(Object.assign({}, run.trace, { stdout: run.stdout || "", status: run.status })))}"></div>` : "";
+    p.trace.innerHTML = run.trace ? `<div class="code-trace" style="border-top: 1px solid #334155;" data-trace="${escapeHtml(JSON.stringify(Object.assign({}, run.trace, { stdout: run.stdout || "", status: run.status, error: run.stderr || "" })))}"></div>` : "";
     if (window.initCodeTrace) initCodeTrace(p.trace);
   } catch (err) {
     p.output.innerHTML = `<div class="code-run" style="padding: 8px 14px; font-size: 0.8rem; color: #fca5a5;">Could not run it: ${escapeHtml(err.message || String(err))}</div>`;
@@ -3907,7 +4205,7 @@ function renderCodeTrace(c) {
   if (!run || !run.trace) {
     return "";
   }
-  const payload = Object.assign({}, run.trace, { stdout: run.stdout || "", status: run.status });
+  const payload = Object.assign({}, run.trace, { stdout: run.stdout || "", status: run.status, error: run.stderr || "" });
   return `<div class="code-trace" style="border-top: 1px solid #334155;" data-trace="${escapeHtml(JSON.stringify(payload))}"></div>`;
 }
 
@@ -4059,9 +4357,10 @@ function renderCardsStream(cards) {
       visualHtml += `<div class="visual-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:-4px 0 12px;font-size:0.8rem;">
         ${badge}
         <button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="openVisualEditor('${vid}')">Edit prompt</button>
-        <button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="regenerateVisual('${vid}')">${c.visual_source === 'web_search' ? 'Different image' : 'Regenerate'}</button>
+        <button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="askRegenerateVisual('${vid}')">${c.visual_source === 'web_search' ? 'Different image' : 'Regenerate'}</button>
         ${c.visual_source === 'web_search' ? `<button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="regenerateVisual('${vid}', null, true)">Not from the web</button>` : ''}
         <button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="approveVisual('${vid}', ${c.visual_approved ? 'false' : 'true'})">${c.visual_approved ? 'Undo approval' : 'Approve visual'}</button>
+        <button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.76rem;" onclick="deleteCardVisual(${Number(c.card_index)})" title="Take this picture off the card. The text and the quiz stay.">Delete image</button>
       </div>`;
     }
     if (visualHtml && c.visual_source === 'placeholder') {
@@ -4156,6 +4455,8 @@ function renderCardsStream(cards) {
             Redo
           </button>
           ${c._canAddBelow ? `<button type="button" class="script-card-action-btn script-card-add-btn" onclick="openAddWrittenCard(${c.card_index})" title="Add an announcement, a note for the instructor or another section after Card ${c.card_index}">+ Add section</button>` : ""}
+          ${["concept", "problem", "walkthrough", "faq", "recap", "quiz"].includes(String(c.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_")) && !c.quiz ? `<button type="button" class="script-card-action-btn script-card-add-btn" onclick="addCardQuiz(${Number(c.card_index)})" title="Add a quiz to this card only. Its text and picture are not changed.">+ Quiz</button>` : ""}
+          ${["concept", "problem", "walkthrough", "faq", "recap", "quiz"].includes(String(c.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_")) && !c.visual_id ? `<button type="button" class="script-card-action-btn script-card-add-btn" onclick="addCardVisual(${Number(c.card_index)})" title="Add a diagram, picture or animation to this card only. Its text and quiz are not changed.">+ Image</button>` : ""}
           ${writtenCardIsProtected(c, c._cardsBefore) ? "" : `<button type="button" class="script-card-action-btn script-card-delete-btn" onclick="deleteWrittenCard(${c.card_index}, ${jsArg(c.title)})" title="Delete Card ${c.card_index}">
             Delete
           </button>`}
@@ -4809,6 +5110,21 @@ window.toggleCardApproval = async function (cardId, cardIndex) {
 };
 
 // In-line Edit Handler (PRD FR-11)
+// The Edit box changes the card's words and code. Its quiz and its picture are separate parts with their own buttons here, so each can be changed or taken away alone.
+function renderEditCardParts(card) {
+  const box = document.getElementById("editCardParts");
+  if (!box) return;
+  const ok = ["concept", "problem", "walkthrough", "faq", "recap", "quiz"].includes(String(card.pedagogical_phase || "").toLowerCase().replace(/\s+/g, "_"));
+  const btn = (label, fn) => `<button type="button" class="btn btn-secondary" style="padding:3px 10px;font-size:0.78rem;" onclick="closeEditCardModal(); ${fn}">${label}</button>`;
+  const row = (name, state, buttons) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;"><strong style="min-width:56px;">${name}</strong><span style="color:var(--text-muted);font-size:0.82rem;">${state}</span>${buttons}</div>`;
+  const vid = card.visual_id ? escapeHtml(card.visual_id) : "";
+  box.innerHTML = `<label>Other parts of this card (separate from the text above)</label>` +
+    row("Quiz", card.quiz ? "this card has a quiz" : "no quiz", ok ? (card.quiz ? btn("Edit quiz", `openQuizEditor(${Number(card.card_index)})`) + btn("Delete quiz", `deleteCardQuiz(${Number(card.card_index)})`) : btn("Add quiz", `addCardQuiz(${Number(card.card_index)})`)) : "") +
+    row("Image", card.visual_id ? "this card has a picture or diagram" : "no image", ok ? (card.visual_id ? btn("Edit prompt", `openVisualEditor('${vid}')`) + btn("Delete image", `deleteCardVisual(${Number(card.card_index)})`) : btn("Add image", `addCardVisual(${Number(card.card_index)})`)) : "");
+}
+function closeEditCardModal() { document.getElementById("cardEditModal")?.classList.add("hidden"); }
+window.closeEditCardModal = closeEditCardModal;
+
 window.openCardEditModal = function (cardId) {
 
   const card = currentLoadedCards.find(c => c.id === cardId);
@@ -4820,6 +5136,7 @@ window.openCardEditModal = function (cardId) {
   document.getElementById("editCardStageDir").value = card.stage_directions || "";
   document.getElementById("editCardScript").value = card.content_script;
   document.getElementById("editCardCode").value = card.code_snippet || "";
+  renderEditCardParts(card);
 
   document.getElementById("cardEditModal").classList.remove("hidden");
 };
@@ -5331,9 +5648,9 @@ async function onShareLink() {
     recordClientActivity("Share Link Copied", `Copied the share link for '${scriptLabelNow()}'`);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(shareUrl).then(() => showNotice("Share link copied."))
-        .catch(() => prompt("Copy your share link:", shareUrl));
+        .catch(() => askForText({ title: "Copy your share link", hint: "Select the link and copy it.", okLabel: "Close", rows: 2, value: shareUrl }));
     } else {
-      prompt("Copy your share link:", shareUrl);
+      askForText({ title: "Copy your share link", hint: "Select the link and copy it.", okLabel: "Close", rows: 2, value: shareUrl });
     }
   } catch (err) {
     alert("Could not get the share link: " + err.message);
@@ -5350,7 +5667,7 @@ async function onRevokeShareLink() {
 
 async function onRenewShareLink() {
   if (!currentScriptId) return;
-  const days = prompt("Make a NEW link. The old address stops working.\nHow many days should it stay valid? (0 = never expires)", "30");
+  const days = await askForText({ title: "Make a new link", hint: "The old address stops working. How many days should the new one stay valid? Use 0 for never expires.", okLabel: "Make link", rows: 1, value: "30" });
   if (days === null) return;
   const n = parseInt(days, 10);
   if (isNaN(n) || n < 0 || n > 365) { alert("Please enter a number from 0 to 365."); return; }
@@ -5483,6 +5800,13 @@ async function reloadCards() {
   currentLoadedCards = script.cards;
   renderCardsStream(script.cards);
 }
+
+async function askRegenerateVisual(visualId) {
+  const instruction = await askForText({ title: "Make this visual again", hint: "Say what should change, or leave this empty to just draw it again.", placeholder: "For example: show it left to right, and use fewer boxes", okLabel: "Make again", rows: 3 });
+  if (instruction === null) return;
+  await regenerateVisual(visualId, instruction.trim());
+}
+window.askRegenerateVisual = askRegenerateVisual;
 
 async function regenerateVisual(visualId, instruction, skipWeb) {
   try {
@@ -7931,7 +8255,7 @@ async function renderTatPanel(boxId, quiet = false) {
   }
 }
 window.tatSetTarget = async function (progId, current) {
-  const v = prompt("Target for script turnaround, in days from module kickoff to the Module Owner's approval.\nEnter 0 to remove the target.", String(current || ""));
+  const v = await askForText({ title: "Script turnaround target", hint: "Days from module kickoff to the Module Owner's approval. Enter 0 to remove the target.", okLabel: "Save", rows: 1, value: String(current || "") });
   if (v === null) return;
   const n = parseInt(v, 10);
   if (isNaN(n) || n < 0) { alert("Enter a number of days, such as 14."); return; }
