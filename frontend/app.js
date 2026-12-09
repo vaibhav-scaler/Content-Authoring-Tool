@@ -379,6 +379,12 @@ function setupEventListeners() {
   document.getElementById("closeEditModalBtn").addEventListener("click", () => {
     document.getElementById("cardEditModal").classList.add("hidden");
   });
+  document.getElementById("cardEditModal").addEventListener("mousedown", (e) => {          // a click on the dark area outside the box closes it
+    if (e.target.id === "cardEditModal") document.getElementById("cardEditModal").classList.add("hidden");
+  });
+  document.addEventListener("keydown", (e) => {                                            // Esc closes it too
+    if (e.key === "Escape") document.getElementById("cardEditModal")?.classList.add("hidden");
+  });
   document.getElementById("closeChatModalBtn").addEventListener("click", () => {
     document.getElementById("chatAssistModal").classList.add("hidden");
   });
@@ -5133,6 +5139,8 @@ window.openCardEditModal = function (cardId) {
   document.getElementById("editCardId").value = card.id;
   document.getElementById("editModalTitle").textContent = `Edit Card ${card.card_index}: ${card.title}`;
   document.getElementById("editCardTitle").value = card.title;
+  document.getElementById("editCardMinutes").value = card.duration_mins || "";
+  document.getElementById("editCardMinutes").dataset.was = String(card.duration_mins || "");
   document.getElementById("editCardStageDir").value = card.stage_directions || "";
   document.getElementById("editCardScript").value = card.content_script;
   document.getElementById("editCardCode").value = card.code_snippet || "";
@@ -5147,6 +5155,9 @@ async function onSaveCardEdit() {
   const stageDir = document.getElementById("editCardStageDir").value;
   const scriptText = document.getElementById("editCardScript").value;
   const code = document.getElementById("editCardCode").value;
+  const minsBox = document.getElementById("editCardMinutes");
+  const mins = parseFloat(minsBox.value);
+  const minsChanged = !isNaN(mins) && mins > 0 && Math.abs(mins - parseFloat(minsBox.dataset.was || "0")) > 0.04;
 
   if (!confirm("Are you sure you want to save these edits to the card?")) {
     return;
@@ -5161,7 +5172,8 @@ async function onSaveCardEdit() {
         title: title,
         stage_directions: stageDir,
         content_script: scriptText,
-        code_snippet: code
+        code_snippet: code,
+        ...(minsChanged ? { duration_mins: mins } : {})
       })
     });
     const saved = await saveRes.json().catch(() => ({}));
@@ -5169,7 +5181,19 @@ async function onSaveCardEdit() {
 
     document.getElementById("cardEditModal").classList.add("hidden");
     await loadScriptStudioView();
-    reportCardChange(saved);
+    if (!saved.minutes_result) reportCardChange(saved);          // a time change has its own message below (it already says how far the class is from its length)
+    const mr = saved.minutes_result;
+    if (mr) {                                                   // the time changed: say where the class stands, and offer to make the text fit the new time
+      let msg = `This card now takes ${mr.minutes} min. ` + mr.class_message;
+      if (!mr.fits) msg += `\n\nThe text has ${mr.words} words, but ${mr.minutes} min holds about ${mr.words_wanted}.\n\nRewrite the text to fit ${mr.minutes} min? (It uses the AI; Undo brings the old text back.)`;
+      if (!mr.fits ? confirm(msg) : (alert(msg), false)) {
+        showLoader("Rewriting the card to fit its time...");
+        const r = await fetch(`${API_BASE}/scripts/${currentScriptId}/chat-assist`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ card_index: (currentLoadedCards.find(c => String(c.id) === String(cardId)) || {}).card_index, user_prompt: `make this card ${mr.minutes} minutes` }) });
+        if (!r.ok) alert("The text could not be rewritten.\n\n" + await responseProblem(r));
+        await loadScriptStudioView();
+      }
+    }
   } catch (err) {
     alert("Error saving edits: " + err);
   } finally {

@@ -4156,7 +4156,7 @@ def _rebalance_after_edit(outline_data: dict, edited: dict, target_minutes: int)
     _rebalance_total(outline_data, target_minutes, pinned=[edited])
 
 
-def _rebalance_total(outline_data: dict, target_minutes: int, pinned: list = ()) -> None:
+def _rebalance_total(outline_data: dict, target_minutes: int, pinned: list = (), written: list = ()) -> None:
     """Keep the class adding up to exactly its length after the SME changed the outline. The cards the SME just changed (`pinned`) keep the time they were given, held inside the
     range for their type. The difference goes to the other teaching and quiz cards first, then to the welcome, agenda and note cards, in 6 second steps that keep each card inside its
     range. Only when nothing else has room do the pinned cards give or take the rest. If the class still cannot add up (every card is at its limit), nothing more is forced and
@@ -4181,7 +4181,9 @@ def _rebalance_total(outline_data: dict, target_minutes: int, pinned: list = ())
         c["duration_sec"] = max(lo, min(hi, secs(c) or lo))
     pinned_ids = {id(c) for c in pinned} | {id(c) for c in cards if c.get("added_by_sme")}      # a card the SME added keeps the minutes the SME gave it
     free = [c for c in cards if id(c) not in pinned_ids]
-    tiers = [[c for c in free if str(c.get("card_type")) in teaching_kinds | {"quiz"}],
+    written_ids = {id(c) for c in written}                                     # a card already written has the words for its minutes: the difference goes to cards not written yet first
+    body = [c for c in free if str(c.get("card_type")) in teaching_kinds | {"quiz"}]
+    tiers = [[c for c in body if id(c) not in written_ids], [c for c in body if id(c) in written_ids],
              [c for c in free if str(c.get("card_type")) in ("welcome", "agenda", "instructor_note")],
              [c for c in cards if id(c) in pinned_ids]]
     for tier in tiers:
@@ -6072,7 +6074,7 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
     if payload.pedagogical_phase is not None:
         card.pedagogical_phase = payload.pedagogical_phase
     if payload.duration_mins is not None and abs(float(payload.duration_mins) - float(card.duration_mins or 0)) > 0.05:
-        _apply_card_minutes(db, db.query(Script).filter(Script.id == script_id).first(), card, float(payload.duration_mins))          # the class keeps its length: the other cards take the difference
+        minutes_done = _apply_card_minutes(db, db.query(Script).filter(Script.id == script_id).first(), card, float(payload.duration_mins), rebalance=False)          # only this card changes; the page says how far the class is now from its length
     if payload.stage_directions is not None:
         card.stage_directions = payload.stage_directions
     if payload.content_script is not None:
@@ -6105,11 +6107,15 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
                                                         ~ScriptCard.pedagogical_phase.ilike("instructor%")).count() > 0
             continuity_note = continuity_problem(card.content_script or "", {"title": before.title, "content_script": before.content_script}, spoken_before)
     extras = {}
-    if payload.content_script is not None or payload.title is not None:
+    if payload.content_script is not None or payload.title is not None or payload.duration_mins is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
         extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None, words_before=locals().get('_words_before'))
         db.commit()
-    return {"status": "UPDATED", "card_id": card.id, "is_approved": card.is_approved, "continuity_note": continuity_note, "message": "Card changes saved successfully.", **extras}
+    fit = {}
+    if locals().get("minutes_done"):                          # the time was changed: say whether the words still fit it, and how far the class is from its length
+        fit = {"minutes_result": {"minutes": minutes_done["minutes"], "words": minutes_done["words"], "words_wanted": minutes_done["words_wanted"], "fits": minutes_done["fits"],
+                                  "class_message": _class_gap_message(db.query(Script).filter(Script.id == script_id).first(), minutes_done["total"])}}
+    return {"status": "UPDATED", "card_id": card.id, "is_approved": card.is_approved, "continuity_note": continuity_note, "message": "Card changes saved successfully.", **extras, **fit}
 
 _CODE_WORDS = re.compile(r"\b(code|query|snippet|program|script|function|variable|loop|run|runs|output|print|error|bug|fix|select|sql|python|java|javascript|syntax|line)\b", re.I)
 
@@ -6671,7 +6677,20 @@ def _after_text_change(db: Session, script, card, minutes_were_asked: bool = Fal
     return out
 
 
-def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
+def _class_gap_message(script, total_minutes: float) -> str:
+    """After one card's time changed and the others were left alone: how far the class is from its length, and what to do about it."""
+    want = float(script.duration_minutes or 0)
+    gap = round(want - float(total_minutes or 0), 1)
+    if abs(gap) < 0.1:
+        return f"The class still adds up to {_fmt_minutes(want)}."
+    if gap > 0:
+        return (f"The class is now {_fmt_minutes(total_minutes)} of {_fmt_minutes(want)}: {_fmt_minutes(gap)} free. Use Edit or Chat on another card to give it the time, "
+                "for example Chat: \"make this card N minutes\", and its text is rewritten to fit.")
+    return (f"The class is now {_fmt_minutes(total_minutes)} of {_fmt_minutes(want)}: {_fmt_minutes(-gap)} over. Use Edit or Chat on another card to take the time off, "
+            "for example Chat: \"make this card N minutes\", and its text is shortened to fit.")
+
+
+def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bool = True) -> dict:
     """Give a written card the time the SME chose: held inside the range for its type, the other cards take up the difference (teaching and quiz cards first, then the opening
     cards) so the class still adds up to its length, and the outline's planned times follow. Returns what happened: the minutes the card got, whether the request had to be limited,
     and the words that now fit its time."""
@@ -6687,7 +6706,13 @@ def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
         pinned = planned[card.card_index - 1]
         was = [int(c.get("duration_sec") or 0) for c in planned]
         pinned["duration_sec"] = int(round(minutes * 60))
-        _rebalance_total(outline, int(script.duration_minutes), pinned=[pinned])
+        if rebalance:
+            _rebalance_total(outline, int(script.duration_minutes), pinned=[pinned], written=[planned[r.card_index - 1] for r in rows if 1 <= r.card_index <= len(planned) and r.card_index != card.card_index and (r.content_script or '').strip()])
+        else:                                                         # only this card changes: the other cards keep their time and the class may now be over or under its length
+            k0 = str(pinned.get("card_type") or "")
+            lo0, hi0 = LIMITS["teaching_card_minutes"] if k0 in set(TEACHING_CARD_TYPES) else LIMITS["quiz_card_minutes"] if k0 == "quiz" else LIMITS["note_card_minutes"]
+            pinned["duration_sec"] = int(round(max(lo0, min(hi0, pinned["duration_sec"] / 60.0)) * 60))
+            outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
         shifted = [(n + 1, round((c["duration_sec"] - w) / 60.0, 1)) for n, (c, w) in enumerate(zip(planned, was)) if n + 1 != card.card_index and abs(c["duration_sec"] - w) >= 6]
         for r in rows:
             if 1 <= r.card_index <= len(planned):
@@ -6712,7 +6737,7 @@ def _apply_card_minutes(db: Session, script, card, minutes: float) -> dict:
     lo, hi = span(card)
     got = round(max(lo, min(hi, minutes)), 1)
     card.duration_mins = got
-    free = [r for r in rows if r.id != card.id]
+    free = [r for r in rows if r.id != card.id] if rebalance else []
     tiers = [[r for r in free if kind(r) in set(TEACHING_CARD_TYPES) | {"quiz"}], [r for r in free if kind(r) in ("welcome", "agenda", "instructor_note")]]
     total = float(script.duration_minutes)
     for tier in tiers:
@@ -6788,12 +6813,10 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     chat_notes_time: list = []
     if asked_minutes is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
-        done = _apply_card_minutes(db, script_, card, asked_minutes)
+        done = _apply_card_minutes(db, script_, card, asked_minutes, rebalance=False)
         _reopen_if_approved(db, script_id, _actor)
         db.commit()
-        moved = ", ".join(f"card {n} ({'+' if d > 0 else ''}{d:g})" for n, d in (done.get("shifted") or [])[:6])
-        chat_notes_time.append(f"Card {card.card_index} now takes {_fmt_minutes(done['minutes'])}. " + (f"The difference went to {moved} minutes, " if moved else "The other cards took the difference, ") +
-                               f"so the class is still {_fmt_minutes(done['total'])}.")
+        chat_notes_time.append(f"Card {card.card_index} now takes {_fmt_minutes(done['minutes'])}. " + _class_gap_message(script_, done["total"]))
         if done["limited"]:
             lo_, hi_ = done["range"]
             chat_notes_time.append(f"{_fmt_minutes(asked_minutes)} is outside what this kind of card can take ({lo_:g} to {hi_:g}), so it was set to {_fmt_minutes(done['minutes'])}.")

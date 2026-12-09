@@ -5333,3 +5333,8 @@ body:not(.dark-theme) .app-header .app-logo { filter: brightness(0) invert(1); }
 .ask-box .ss-checks label { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px; background: var(--bg-secondary, #f8fafc); font-weight: 500; cursor: pointer; }
 .ask-box .ss-checks label:has(input:checked) { border-color: #0f2a5c; background: rgba(15, 42, 92, 0.1); }
 @media (max-width: 700px) { .ask-box .ss-grid { grid-template-columns: 1fr; } }
+
+/* The card Edit box scrolls inside the window, so its close button and Save button are always reachable */
+#cardEditModal .modal-card { max-height: 92vh; }
+#cardEditModal .modal-body { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+#cardEditModal .modal-header, #cardEditModal .modal-footer { flex: 0 0 auto; }
