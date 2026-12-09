@@ -1062,8 +1062,14 @@ async function renderSmeProgramCards(user = null, silent = false) {
       fetch(`${API_BASE}/programs?user_id=${targetUser.id}`),
       fetch(`${API_BASE}/dashboard/scripts?user_id=${targetUser.id}`)
     ]);
-    const enrolledPrograms = await progRes.json();
-    const allScripts = await scriptRes.json();
+    // a server error comes back as {"detail": "..."}, not a list: say what the server said instead of failing on "list.filter is not a function"
+    const listOrProblem = async (res, what) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(body)) throw new Error(`${what} could not be loaded (${res.status}). ${body && body.detail ? body.detail : "The server did not send a list."}`);
+      return body;
+    };
+    const enrolledPrograms = await listOrProblem(progRes, "Your programs");
+    const allScripts = await listOrProblem(scriptRes, "Your scripts");
 
     if (!enrolledPrograms || enrolledPrograms.length === 0) {
       grid.innerHTML = `

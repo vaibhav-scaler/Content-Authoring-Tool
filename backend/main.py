@@ -35,6 +35,51 @@ from agents.attributes_generator import generate_mermaid_diagram, generate_html_
 # Create DB tables
 Base.metadata.create_all(bind=sync_engine)
 
+def _add_missing_columns(engine) -> list:
+    """create_all() builds tables that do not exist but never adds a column to one that does. A database made before a column was added (a deployed PostgreSQL one, for example) then fails on
+    every query that names it ("column scripts.prog_language does not exist"). Add every column the models have and the table lacks, as a nullable column (with its plain default when it has
+    one), each in its own step so one failure leaves the others. Safe to run on every start: nothing is changed when nothing is missing. Returns the "table.column" names it added."""
+    from sqlalchemy import inspect, text
+    added = []
+    try:
+        insp = inspect(engine)
+    except Exception as e:
+        print(f"Column check skipped: {e}")
+        return added
+    sqlite = engine.dialect.name == "sqlite"
+    q = engine.dialect.identifier_preparer.quote
+    for table in Base.metadata.sorted_tables:
+        try:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+        except Exception as e:
+            print(f"Column check skipped for {table.name}: {e}")
+            continue
+        for col in table.columns:
+            if col.name in have:
+                continue
+            ddl = f"ALTER TABLE {q(table.name)} ADD COLUMN {q(col.name)} {col.type.compile(engine.dialect)}"
+            d = getattr(col.default, "arg", None) if col.default is not None and getattr(col.default, "is_scalar", False) else None
+            if isinstance(d, bool):
+                ddl += " DEFAULT " + (("1" if d else "0") if sqlite else ("TRUE" if d else "FALSE"))
+            elif isinstance(d, (int, float)):
+                ddl += f" DEFAULT {d}"
+            elif isinstance(d, str):
+                ddl += " DEFAULT '" + d.replace("'", "''") + "'"
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+                added.append(f"{table.name}.{col.name}")
+            except Exception as e:
+                print(f"Could not add {table.name}.{col.name}: {str(e)[:160]}")
+    if added:
+        print("Added missing database columns: " + ", ".join(added))
+    return added
+
+
+_add_missing_columns(sync_engine)
+
 # Lightweight migration for FR-3/4/6 module columns
 def _migrate_module_columns():
     from sqlalchemy import text, inspect
