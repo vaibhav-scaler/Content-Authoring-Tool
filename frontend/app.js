@@ -1244,6 +1244,122 @@ function smePushHistory(state, hash) {
   history.pushState(state, "", hash);
 }
 
+// ---- the three parts of one script: class inputs, outline draft, script cards ------------------------------------------------------------
+let outlineViewOnly = false;      // the outline of a script that is already approved is open only to read and to change card by card: leaving it never discards it
+
+function updateScriptTabs(view) {
+  const on = !!currentScriptId && (view === "outline" || view === "script" || (view === "generator" && inputsViewOnly));
+  document.querySelectorAll("#smeSteps li[data-go]").forEach(li => li.classList.toggle("step-link", on));
+}
+
+(function () {
+  const steps = document.getElementById("smeSteps");
+  if (steps) steps.addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-go]");
+    if (li && li.classList.contains("step-link")) window.scriptTab(li.dataset.go);
+  });
+})();
+
+// An approved script's outline is read here, not approved or regenerated again
+function applyOutlineViewOnly() {
+  outlineViewOnly = true;
+  ["outlineRethinkBtn", "outlineGtgBtn", "outlineAiNotice"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+  document.getElementById("outlineLockedNote")?.remove();
+  const note = document.createElement("div");
+  note.id = "outlineLockedNote";
+  note.style.cssText = "margin:8px 0;padding:10px 14px;border:1px solid var(--border-color,#cbd5e1);border-radius:10px;font-size:0.86rem;background:var(--bg-card,#f8fafc);";
+  note.textContent = "This outline is approved and the script is written from it. Read it here, and use Edit or Chat on a card to change its plan before the card is written. To change a written card, use the Script cards tab.";
+  const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(note, list);
+}
+
+window.scriptTab = async function (tab) {
+  if (!currentScriptId) return;
+  if (tab === "inputs") { openClassInputsPanel(); return; }
+  exitInputsView();
+  if (tab === "script") {
+    if (smeView === "script") return;
+    if (!outlineViewOnly && smeView === "outline") { alert("Approve the outline first; the cards are written from it."); return; }
+    await loadScriptStudioView();
+    return;
+  }
+  if (tab === "outline") {
+    if (smeView === "outline") return;
+    try {
+      showLoader("Opening the outline...");
+      const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline`);
+      if (!res.ok) throw new Error(await responseProblem(res));
+      const data = await res.json();
+      const meta = await fetch(`${API_BASE}/scripts/${currentScriptId}/inputs${currentUser ? "?user_id=" + currentUser.id : ""}`).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      renderOutlineGate(data);
+      if (!(meta.cards_count > 0)) { updateScriptTabs("outline"); return; }        // a draft outline that is not approved yet stays fully editable
+      applyOutlineViewOnly();                                                   // reached from the tabs: this script is approved, so nothing here can discard it or write it again
+    } catch (err) {
+      alert("Could not open the outline.\n\n" + (err.message || err));
+    } finally {
+      hideLoader();
+    }
+  }
+};
+
+// The creation form itself, filled with what the author entered for this script and locked, so it looks exactly as it did when the outline was started
+let inputsViewOnly = false;
+function exitInputsView() {
+  if (!inputsViewOnly) return;
+  inputsViewOnly = false;
+  document.getElementById("smeInputsViewNote")?.classList.add("hidden");
+  document.querySelectorAll("#smeInputsContainer input, #smeInputsContainer select, #smeInputsContainer textarea, #smeInputsContainer button").forEach(el => { el.disabled = false; });
+  document.querySelector("#smeInputsContainer .gen-foot")?.classList.remove("hidden");
+  const t = document.querySelector("#smeInputsContainer .sme-card-title"); if (t) t.textContent = "Create a class script";
+  resetGeneratorForm();
+  if (currentSelectedProgramId) onProgramChange({ target: { value: currentSelectedProgramId } });
+}
+
+window.openClassInputsPanel = async function () {
+  if (inputsViewOnly) return;
+  try {
+    showLoader("Opening the class inputs...");
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/inputs${currentUser ? "?user_id=" + currentUser.id : ""}`);
+    if (!res.ok) throw new Error(await responseProblem(res));
+    const d = await res.json();
+    const keepId = currentScriptId;
+    inputsViewOnly = true;                                                          // set first: moving to the form must not ask about discarding the outline
+    resetGeneratorForm();
+    window.switchSmeStudioView("generator");
+    currentScriptId = keepId;
+    const trackSel = document.getElementById("trackSelect"), modSel = document.getElementById("moduleSelect"), classSel = document.getElementById("classSelect");
+    if (!currentSelectedProgramId && d.program_id) currentSelectedProgramId = d.program_id;
+    if (currentSelectedProgramId) await onProgramChange({ target: { value: currentSelectedProgramId } });      // the track list the author saw
+    trackSel.value = String(d.track_id); await onTrackChange({ target: trackSel });
+    modSel.value = String(d.module_id); await onModuleChange({ target: modSel });
+    classSel.value = String(d.class_id); await onClassChange({ target: classSel });
+    document.getElementById("classAgendasInput").value = (d.agendas || []).join("\n");
+    document.getElementById("learningOutcomesInput").value = d.learning_outcomes || "";
+    const dur = document.getElementById("durationSelect"); dur.value = String(d.duration_minutes); dur.dispatchEvent(new Event("change"));
+    const mix = document.getElementById("mixSlider"), code = document.getElementById("codeRatioSlider");
+    mix.value = d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
+    code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
+    document.getElementById("referenceUrls").value = d.reference_urls || "";
+    document.getElementById("apiDocs").value = d.api_docs || "";
+    await initScriptSettingsForm(); showScriptSettings(d.settings);
+    document.querySelectorAll("#smeInputsContainer input, #smeInputsContainer select, #smeInputsContainer textarea").forEach(el => { el.disabled = true; });
+    document.querySelector("#smeInputsContainer .gen-foot")?.classList.add("hidden");
+    document.querySelector("#smeInputsContainer .sme-card-title").textContent = "Class inputs";
+    const note = document.getElementById("smeInputsViewNote");
+    if (note) {
+      note.classList.remove("hidden");
+      document.getElementById("smeInputsViewNoticeText").textContent = d.agenda_notice || "";
+      document.getElementById("smeInputsViewNoticeText").classList.toggle("hidden", !d.agenda_notice);
+    }
+    updateScriptTabs("generator");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  } catch (err) {
+    inputsViewOnly = false;
+    alert("Could not open the class inputs.\n\n" + (err.message || err));
+  } finally {
+    hideLoader();
+  }
+};
+
 function smeSyncNav(view) {
   smeView = view;
   if (view === "generator" || view === "outline") smeOpenedExisting = false;
@@ -1268,6 +1384,7 @@ function smeSyncNav(view) {
   const withId = (view === "script" || view === "outline") && currentScriptId;                                // a refresh can reopen this very script or outline
   smePushHistory({ sme: 1, prog: currentSelectedProgramId, view, script: withId ? currentScriptId : null },
     `#program/${currentSelectedProgramId}/${view}${withId ? "/" + currentScriptId : ""}`);
+  updateScriptTabs(view);
 }
 const _smeSwitchRaw = window.switchSmeStudioView;
 window.switchSmeStudioView = function (view) {
@@ -1745,6 +1862,8 @@ async function discardOutlineDraft() {
 
 // Leaving the generator or an unapproved outline loses it, so the author is asked first. True means "go ahead".
 function confirmLeaveCreation(target) {
+  if (inputsViewOnly && target !== "generator") { exitInputsView(); return true; }          // the locked form holds nothing to lose
+  if (outlineViewOnly) { if (target !== "outline") outlineViewOnly = false; return true; }      // an approved outline opened to read from the tabs: leaving it discards nothing
   if (outlineIsOpen() && target !== "outline" && smeRevisionScriptId === currentScriptId) {
     if (!confirm("Leave without approving the new outline?\n\nThe new outline will be discarded. The script as it is now stays in your list.")) return false;
     smeRevisionScriptId = null; currentScriptId = null; currentOutlineCards = [];
@@ -2454,7 +2573,29 @@ async function onInitScript() {
   }
 }
 
+// One model call, only on this click: the card's plan note and picture prompts are rewritten for the language its code is in
+window.updatePlanLanguage = async function (cardIndex, btn) {
+  if (!currentScriptId) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Updating..."; }
+  try {
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${cardIndex}/update-plan-language${currentUser ? "?user_id=" + currentUser.id : ""}`, { method: "POST" });
+    if (!res.ok) throw new Error(await responseProblem(res));
+    const out = await res.json();
+    const data = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline`).then(r => r.json());
+    const keepView = outlineViewOnly;
+    renderOutlineGate(data);
+    if (keepView) applyOutlineViewOnly();
+    alert(out.message || "The outline was updated.");
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = "Update"; }
+    alert("Could not update the outline.\n\n" + (err.message || err));
+  }
+};
+
 function renderOutlineGate(outlineData) {
+  outlineViewOnly = false;
+  ["outlineRethinkBtn", "outlineGtgBtn", "outlineAiNotice"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = ""; });
+  document.getElementById("outlineLockedNote")?.remove();
   switchSmeStudioView("outline");
 
   if (outlineData && outlineData.cards) {
@@ -2540,6 +2681,7 @@ function renderOutlineGate(outlineData) {
         <div class="outline-card-title">${escapeHtml(c.title)}</div>
         ${/^(welcome|instructor[_ ]note)$/i.test(String(c.pedagogical_phase || "")) ? "" : `<div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>`}
         ${c.description ? `<div class="outline-card-purpose" id="outlineCardPurpose_${c.card_index}"><span class="outline-card-purpose-label">What this card is for</span>${escapeHtml(c.description)}</div>` : ""}
+        ${(outlineData.language_stale || {})[String(c.card_index)] ? (() => { const st = outlineData.language_stale[String(c.card_index)]; return `<div class="outline-lang-stale" id="outlineLangStale_${c.card_index}"><span>This card's code is ${escapeHtml(st.language)}, but ${escapeHtml(st.parts.map(x => x === "plan note" ? "its plan note" : "the prompt of " + x).join(" and "))} still ${st.parts.length > 1 ? "name" : "names"} another language.</span> <button type="button" class="btn btn-secondary" onclick="updatePlanLanguage(${c.card_index}, this)">Update for ${escapeHtml(st.language)}</button></div>`; })() : ""}
         <div class="outline-card-bottom">
           <span class="phase-tag">${escapeHtml(c.pedagogical_phase)}</span>
           ${c.level ? `<span class="level-chip level-${escapeHtml(c.level)}" title="Planned from the beginner/advanced split">${escapeHtml(c.level)}</span>` : ""}
@@ -3573,6 +3715,7 @@ async function loadScriptStudioView() {
     currentLoadedScript = script;
     currentShareableUuid = script.shareable_uuid || script.uuid;
     updateSmeCount();
+    updateScriptTabs("script");
     loadClassSetup();
     renderClassTimeline(script.cards || [], script);
 

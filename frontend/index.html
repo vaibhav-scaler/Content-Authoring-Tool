@@ -14,7 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=45.2">
+  <link rel="stylesheet" href="styles.css?v=45.5">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -210,9 +210,9 @@
       <div id="smeSteps" class="sme-steps hidden" aria-label="Script progress">
           <div class="sme-steps-bar"><span id="smeStepsFill"></span></div>
           <ol class="sme-steps-list">
-            <li data-step="1"><span class="sme-step-dot">1</span><span class="sme-step-label">Class details</span></li>
-            <li data-step="2"><span class="sme-step-dot">2</span><span class="sme-step-label">Outline review</span></li>
-            <li data-step="3"><span class="sme-step-dot">3</span><span class="sme-step-label">Script draft</span></li>
+            <li data-step="1" data-go="inputs" title="Class inputs"><span class="sme-step-dot">1</span><span class="sme-step-label">Class details</span></li>
+            <li data-step="2" data-go="outline" title="Outline draft"><span class="sme-step-dot">2</span><span class="sme-step-label">Outline review</span></li>
+            <li data-step="3" data-go="script" title="Script cards"><span class="sme-step-dot">3</span><span class="sme-step-label">Script draft</span></li>
             <li data-step="4"><span class="sme-step-dot">4</span><span class="sme-step-label">AI and SME review</span></li>
             <li data-step="5"><span class="sme-step-dot">5</span><span class="sme-step-label">Module Owner review</span></li>
             <li data-step="6"><span class="sme-step-dot">6</span><span class="sme-step-label">Approved</span></li>
@@ -287,6 +287,14 @@
           <div class="sme-card-header">
             <h2 class="sme-card-title">Create a class script</h2>
             <p class="sme-card-desc">Choose the class, say what it should cover, and set how the script is written. You review an outline before any script is generated.</p>
+          </div>
+
+          <!-- A script's own inputs, opened from the progress bar: the same form, locked -->
+          <div id="smeInputsViewNote" class="rev-banner hidden">
+            <div class="rev-banner-title">What this script was made from</div>
+            <div class="rev-banner-meta">These are the inputs filled in when the outline was started. They are locked here. Use the progress bar above to go back to the outline or the cards.</div>
+            <div id="smeInputsViewNoticeText" class="rev-banner-note hidden"></div>
+            <div style="margin-top:8px;"><button type="button" class="btn btn-secondary" style="pointer-events:auto" onclick="openScriptSettings()">Change language, quiz and style settings</button></div>
           </div>
 
           <!-- Revising a script the Module Owner sent back: the same inputs, ready to adjust -->
@@ -1823,7 +1831,7 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=73.47"></script>
+  <script src="app.js?v=73.53"></script>
 </body>
 
 </html>

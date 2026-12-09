@@ -2617,10 +2617,87 @@ def update_script_settings(script_id: int, payload: ScriptSettingsUpdate, _actor
         note = (note or "Saved.") + " The outline's running example and its shared example data were reset, so the cards you write next use your new choice (written cards keep theirs)."
     if stale:
         note = (note or "Saved.") + " " + stale
+    try:
+        _o = json.loads(script.outline_json) if script.outline_json else None
+        if _snap_to_sme_agenda(script, _o):
+            script.outline_json = json.dumps(_o)
+            db.commit()
+    except ValueError:
+        pass
     clash = _agenda_language_clash(script)
     if clash and changed:
         note = (note or "Saved.") + " " + clash
     return {"settings": after, "changed": changed, "cards_written_before": written if changed else 0, "message": note or "Nothing changed.", "plan_note": stale}
+
+def _snap_to_sme_agenda(script, outline) -> bool:
+    """The outline lists the SME's agenda items in the SME's own words. A card whose agenda line is a reworded version of one (for example "How a Python program prints text" for the
+    SME's "How a Java program prints text", written while another language was set) is put back to the SME's text, so every card, the agenda card and the checks agree with the agenda the
+    SME entered. Changes the outline in place and says whether anything changed. No model call."""
+    from agents.outliner import snap_agenda_wording
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return False
+    before = json.dumps(outline.get("sections"), sort_keys=True)
+    snap_agenda_wording(outline, _script_scope(script)[1])
+    return json.dumps(outline.get("sections"), sort_keys=True) != before
+
+
+def _settings_labels(script) -> Dict[str, Any]:
+    """The saved script settings as the words the SME saw in the settings dialog, not the stored codes."""
+    from agents import script_settings as _ss
+    st = _ss.of(script)
+    lab = lambda rows, k: dict(rows).get(k, k) if k else None
+    return {"language": lab(_ss.LANGUAGES, st["language"]), "quiz_types": [lab(_ss.QUIZ_TYPES, k) for k in st["quiz_types"]],
+            "placement": lab(_ss.PLACEMENTS, st["placement"]), "style": lab(_ss.STYLES, st["style"]), "example": st["example"]}
+
+
+_LANG_WORDS = {"python": r"python", "java": r"java(?!script)|scanner|jdk", "javascript": r"javascript", "typescript": r"typescript", "c": r"(?<![\w+#])c(?![\w+#])language",
+               "cpp": r"c\+\+", "csharp": r"c#", "go": r"golang", "rust": r"rust", "kotlin": r"kotlin", "swift": r"swift", "ruby": r"ruby", "php": r"php", "sql": r"\bsql\b"}
+# calls that belong to one language: a plan or a picture prompt that names them is still written for that language
+_LANG_CALLS = {"java": r"System\.out\.print|\bnextInt\(|\bScanner\b|InputMismatchException", "python": r"\bprint\(|\binput\(|\bdef \b", "cpp": r"\bcout\b|\bcin\b|std::",
+               "javascript": r"console\.log|\bconst \b", "csharp": r"Console\.Write"}
+
+
+def _naming_other_language(text: str, chosen: str) -> Optional[str]:
+    """The other language a piece of plan text names (by name or by its own calls), or None when it names only the chosen one or none."""
+    import re
+    for lang in list(_LANG_WORDS):
+        if lang == chosen:
+            continue
+        if re.search(_LANG_WORDS[lang], text or "", re.I) or (lang in _LANG_CALLS and re.search(_LANG_CALLS[lang], text or "")):
+            return lang
+    return None
+
+
+def _visuals_of(outline, plan_card):
+    return [v for v in (outline.get("visual_cards") or []) if v.get("parent_card_id") and v.get("parent_card_id") == plan_card.get("card_id")]
+
+
+def _stale_language_parts(db: Session, script, outline) -> Dict[str, Any]:
+    """For each written card that carries code: the plan note or visual prompts of its outline entry that still name another language. {card_index: {language, parts}}.
+    No model call; the same words the agenda check uses, plus the calls that belong to one language (System.out.println, cout, print())."""
+    from agents import script_settings as _ss
+    from agents.code_runner import normalise_language
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return {}
+    planned = [c for _sid, c in _outline_card_list(outline)]
+    out: Dict[str, Any] = {}
+    for r in db.query(ScriptCard).filter(ScriptCard.script_id == script.id).order_by(ScriptCard.card_index).all():
+        if not (r.code_snippet or "").strip() or not 1 <= r.card_index <= len(planned):
+            continue
+        chosen = normalise_language(r.code_language, r.code_snippet or "")
+        if not chosen:
+            continue
+        pc = planned[r.card_index - 1]
+        parts = []
+        if _naming_other_language(str(pc.get("teaching_shape_note") or ""), chosen):
+            parts.append("plan note")
+        for v in _visuals_of(outline, pc):
+            if _naming_other_language(" ".join([str(v.get("title") or ""), str(v.get("prompt") or "")] + [str(e) for e in (v.get("elements") or [])]), chosen):
+                parts.append(str(v.get("visual_id")))
+        if parts:
+            out[str(r.card_index)] = {"language": dict(_ss.LANGUAGES).get(chosen, chosen), "parts": parts}
+    return out
+
 
 def _agenda_language_clash(script) -> Optional[str]:
     """The class's agenda items are the curriculum's own words. When one names a programming language other than the one chosen in the script settings (or a feature only that
@@ -2634,12 +2711,12 @@ def _agenda_language_clash(script) -> Optional[str]:
         outline = json.loads(script.outline_json) if script.outline_json else None
     except ValueError:
         return None
+    _snap_to_sme_agenda(script, outline)                         # the outline's lines are the SME's own agenda items, so a rewording from an older language is not reported as the agenda's
     items = []
     for _sid, c in (_outline_card_list(outline) if isinstance(outline, dict) and outline.get("sections") else []):
         items += [str(a) for a in (c.get("agenda_items") or [])]
     items = list(dict.fromkeys(items))
-    words = {"python": r"python", "java": r"java(?!script)|scanner|jdk", "javascript": r"javascript", "typescript": r"typescript", "c": r"(?<![\w+#])c(?![\w+#])language",
-             "cpp": r"c\+\+", "csharp": r"c#", "go": r"golang", "rust": r"rust", "kotlin": r"kotlin", "swift": r"swift", "ruby": r"ruby", "php": r"php", "sql": r"\bsql\b"}
+    words = _LANG_WORDS
     hits = {}
     for lang, rx in words.items():
         if lang == chosen:
@@ -3688,6 +3765,11 @@ def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False
     outline_data = json.loads(script.outline_json)
     if isinstance(outline_data, dict):
         from agents.outliner import refresh_plan
+        _snap_to_sme_agenda(script, outline_data)                       # the agenda lines show the SME's own agenda, whatever language the plan was worded in
+        _planned_now = [c for _sid, c in _outline_card_list(outline_data)]
+        for _r in db.query(ScriptCard).filter(ScriptCard.script_id == script.id).all():        # the plan the SME reads shows each written card as it is now, whenever it changed
+            if 1 <= _r.card_index <= len(_planned_now) and (_r.content_script or "").strip():
+                _apply_card_to_plan_entry(_planned_now[_r.card_index - 1], _r)
         refresh_plan(outline_data)                                      # what is shown is the plan of the cards as they are now
     sections = outline_data.get("sections", []) if isinstance(outline_data, dict) else []
     cls = script.class_entity
@@ -3735,6 +3817,7 @@ def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False
         continuity=_continuity_summary(script, db),
         running_example=outline_data.get("running_example") if isinstance(outline_data, dict) else None,
         assumptions=outline_data.get("assumptions") if isinstance(outline_data, dict) else None,
+        language_stale=_stale_language_parts(db, script, outline_data),
         overlap_analysis="Loaded active outline."
     )
 
@@ -4310,6 +4393,9 @@ def generate_section(
         raise HTTPException(status_code=400, detail="Must generate outline first.")
 
     outline_raw = json.loads(script.outline_json)
+    if _snap_to_sme_agenda(script, outline_raw):                         # a card is written from the SME's agenda items, not from a reworded copy of them
+        script.outline_json = json.dumps(outline_raw)
+        db.commit()
     if isinstance(outline_raw, dict) and outline_raw.get("sections") and any("has_code" not in c for _s, c in _outline_card_list(outline_raw)):
         from agents.outliner import finalize_plan          # an outline made before the plan existed gets its levels and code plan now
         from agents.outliner import quiz_placement
@@ -4382,6 +4468,7 @@ def generate_section(
                 reference_urls=script.reference_urls, additional_resources=_resources_with_feedback(script), kit_focus=focus,
                 previous_script_context=script.previous_script_context)
             planned_visuals = [v for v in (outline_raw.get("visual_cards") or []) if v.get("parent_card_id") == spec.get("card_id")]
+            spec, _language_note = _language_aligned_spec(script, spec, planned_visuals)          # the card follows the script's language, not the outline's old wording
             spec = {**spec, "visuals": [{k: v.get(k) for k in ("visual_id", "kind", "title", "prompt")} for v in planned_visuals]}
             style = _style_rules_for(script)
             if style:
@@ -4436,7 +4523,7 @@ def generate_section(
                         written[_k] = shorten_card(written[_k], _cap, script.id)
             # The visual requests come from the approved outline, not from the writer: each visual card keeps its own
             # prompt, the agenda item or outcome it serves, and its place in the scope.
-            sec_out["visual_requests"] = [_visual_request(v, spec.get("card_id")) for v in planned_visuals]
+            sec_out["visual_requests"] = [_visual_request(v, spec.get("card_id"), extra_instruction=_language_note or None) for v in planned_visuals]
         else:
             sec_out = write_section(
                 section_id=target_sec_id,
@@ -4606,6 +4693,12 @@ def generate_section(
     # The code on each new card is run, and a failure gets one repair attempt, so a card never ships code that does not work.
     for card_obj, expected in (code_jobs if "code_jobs" in locals() else []):
         _fix_and_run_card_code(card_obj, expected)
+    db.commit()
+    for card_obj in persisted_cards:                       # the outline shows each written card as it came out: its title, type, code and language
+        try:
+            _sync_plan_with_card(db, script, card_obj)
+        except Exception as e:
+            print(f"Outline not synced with card {card_obj.card_index}: {str(e)[:100]}")
     db.commit()
 
     # Is the whole script written? The outline says how many cards there are; the database says how many have text.
@@ -5596,7 +5689,7 @@ def get_script_inputs(script_id: int, _actor: User = Depends(script_guard(False)
     return {
         "script_id": script.id, "status": script.status, "class_id": cls.id if cls else None, "module_id": mod.id if mod else None,
         "track_id": trk.id if trk else None, "program_id": trk.program_id if trk else None, "class_title": _effective_title(script),
-        "agendas": agendas, "learning_outcomes": (script.learning_outcomes or "").strip() or None, "duration_minutes": script.duration_minutes,
+        "track_title": trk.name if trk else None, "module_title": mod.name if mod else None, "agendas": agendas, "has_previous_script": bool((script.previous_script_context or "").strip()), "settings_labels": _settings_labels(script), "learning_outcomes": (script.learning_outcomes or "").strip() or None, "duration_minutes": script.duration_minutes,
         "content_mix_beginner": script.content_mix_beginner, "code_ratio": script.code_ratio, "settings": _script_settings.of(script), "agenda_notice": _agenda_language_clash(script),
         "reference_urls": script.reference_urls or script.additional_resources or "", "api_docs": script.api_docs or "",
         "revision_note": script.revision_note, "revision_by": script.revision_by,
@@ -6107,6 +6200,9 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
                                                         ~ScriptCard.pedagogical_phase.ilike("instructor%")).count() > 0
             continuity_note = continuity_problem(card.content_script or "", {"title": before.title, "content_script": before.content_script}, spoken_before)
     extras = {}
+    if any(v is not None for v in (payload.title, payload.pedagogical_phase, payload.code_snippet, payload.code_language)):
+        _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
+        db.commit()
     if payload.content_script is not None or payload.title is not None or payload.duration_mins is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
         extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None, words_before=locals().get('_words_before'))
@@ -6667,6 +6763,172 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
     return {"card_index": card.card_index, "from": cur, "to": new, "words": words, "direction": "longer" if new > cur else "shorter"}
 
 
+PLAN_LANGUAGE_TASK = """\
+A card of a lecture script is written in {language}. Its outline entry still names another programming language. Rewrite ONLY the outline text below so it fits {language}, the way the card's code does.
+
+THE CARD'S CODE ({language}):
+{code}
+
+OUTLINE TEXT TO REWRITE
+Plan note: {note}
+Visuals (each has an id, a title, a prompt of what to draw or animate, and elements):
+{visuals}
+
+Rules
+- Keep the meaning, the example, the names and the length. Change only what belongs to the old language: its name, its calls (for example System.out.println, nextInt, Scanner), its types and its terms, into the {language} equivalents the card's code uses.
+- Do not add or remove ideas. If a part already fits {language}, return it unchanged. ASCII only, no em dashes.
+- Elements are short labels (at most 7 per visual).
+
+Return ONLY JSON: {{"plan_note": "...", "visuals": [{{"visual_id": "V01", "title": "...", "prompt": "...", "elements": ["..."]}}]}}
+"""
+
+
+@app.post("/api/scripts/{script_id}/cards/{card_index}/update-plan-language")
+def update_plan_for_card_language(script_id: int, card_index: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Rewrite one card's outline entry (its plan note and its picture prompts) for the language the card's code is written in. One model call, made only when the SME presses the
+    button. The card itself and its code are not touched. A picture already made from an old prompt is marked out of date, so it is made again from the new one."""
+    from agents.code_runner import normalise_language
+    from agents import script_settings as _ss
+    from agents.llm import call_llm_json, llm_configured
+    bind_usage_script(script_id)
+    script = db.query(Script).filter(Script.id == script_id).first()
+    card = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.card_index == card_index).first()
+    if not script or not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    if not 1 <= card_index <= len(planned):
+        raise HTTPException(status_code=409, detail="The outline has no entry for this card.")
+    lang = normalise_language(card.code_language, card.code_snippet or "")
+    if not (card.code_snippet or "").strip() or not lang:
+        raise HTTPException(status_code=422, detail="This card has no code, so there is no language to update the outline for.")
+    stale = _stale_language_parts(db, script, outline).get(str(card_index))
+    if not stale:
+        return {"status": "UNCHANGED", "message": "The outline for this card already matches its language."}
+    if not llm_configured():
+        raise HTTPException(status_code=503, detail="The AI is not set up, so the outline text could not be rewritten.")
+    name = dict(_ss.LANGUAGES).get(lang, lang)
+    pc = planned[card_index - 1]
+    vis = _visuals_of(outline, pc)
+    listing = "\n".join(f"- {v.get('visual_id')}: title={v.get('title')!r}; prompt={v.get('prompt')!r}; elements={v.get('elements') or []}" for v in vis) or "(none)"
+    prompt = PLAN_LANGUAGE_TASK.format(language=name, code=(card.code_snippet or "")[:1500], note=pc.get("teaching_shape_note") or "(none)", visuals=listing)
+    try:
+        got = call_llm_json(messages=[{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.2, agent="plan_language", script_id=script_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"The outline text could not be rewritten ({e}). Nothing was changed.")
+    if not isinstance(got, dict):
+        raise HTTPException(status_code=502, detail="The AI gave no usable answer. Nothing was changed.")
+    note = str(got.get("plan_note") or "").strip()
+    if note and pc.get("teaching_shape_note"):
+        pc["teaching_shape_note"] = note[:600]
+    by_id = {str(v.get("visual_id")): v for v in (got.get("visuals") or []) if isinstance(v, dict)}
+    changed = []
+    for v in vis:
+        new = by_id.get(str(v.get("visual_id")))
+        if not new:
+            continue
+        before = (v.get("title"), v.get("prompt"), tuple(v.get("elements") or []))
+        if str(new.get("title") or "").strip():
+            v["title"] = str(new["title"]).strip()[:200]
+        if str(new.get("prompt") or "").strip():
+            v["prompt"] = str(new["prompt"]).strip()[:1200]
+        if isinstance(new.get("elements"), list):
+            v["elements"] = [str(e).strip()[:60] for e in new["elements"] if str(e).strip()][:7]
+        if before != (v.get("title"), v.get("prompt"), tuple(v.get("elements") or [])):
+            changed.append(str(v.get("visual_id")))
+    script.outline_json = json.dumps(outline)
+    if card.visual_asset_json and changed:
+        try:
+            asset = json.loads(card.visual_asset_json)
+            if asset.get("id") in changed:
+                asset["stale"], asset["approved"] = True, False
+                card.visual_asset_json = json.dumps(asset)
+        except ValueError:
+            pass
+    _reopen_if_approved(db, script_id, _actor)
+    db.commit()
+    left = _stale_language_parts(db, script, outline).get(str(card_index))
+    return {"status": "UPDATED", "language": name, "visuals_changed": changed,
+            "message": f"The outline for card {card_index} now fits {name}." + (f" Made again from the new prompt: {', '.join(changed)}." if changed else "")
+                       + (" Some wording may still name the old language; edit the prompt to finish." if left else "")}
+
+
+def _swap_language_name(text: str, mine: str) -> str:
+    """The names of other programming languages in a plan text, replaced by the language the card is written in ("First Python program" becomes "First C++ program")."""
+    import re
+    from agents import script_settings as _ss
+    for key, name in _ss.LANGUAGES:
+        if len(name) > 2 and name.lower() != mine.lower() and key not in ("none", "pseudocode", "html_css", "bash"):
+            text = re.sub(rf"(?<![\w+#]){re.escape(name)}(?![\w+#])", mine, text, flags=re.I)
+    return text
+
+
+def _language_aligned_spec(script, spec: dict, visuals: list):
+    """A card that is about to be written follows the script's language, not the outline's old wording. The plan note may still name another language (the SME changed the language
+    after the outline was made), and so may the picture prompts. The note gets the language name swapped; the writer and the picture makers are also told plainly which language the
+    card is in. Returns (spec, note for the picture makers). Nothing changes when no language is set or the plan names no other language."""
+    from agents import script_settings as _ss
+    lang = _ss.of(script)["language"]
+    if not lang or lang in ("none", "pseudocode"):
+        return spec, ""
+    name = dict(_ss.LANGUAGES).get(lang, lang)
+    texts = [str(spec.get("teaching_shape_note") or "")] + [" ".join([str(v.get("title") or ""), str(v.get("prompt") or "")] + [str(e) for e in (v.get("elements") or [])]) for v in visuals]
+    if not any(_naming_other_language(t, lang) for t in texts):
+        return spec, ""
+    note = (f"LANGUAGE FOR THIS CARD: {name}. The outline text for this card was written before the language was set to {name}, so it may name another programming language or its calls "
+            f"(for example System.out.println, Scanner, print() or cout). Write every line of code, every name and every call in {name}, and ignore the other language wherever the outline text names it.")
+    spec = dict(spec)
+    if spec.get("teaching_shape_note"):
+        spec["teaching_shape_note"] = _swap_language_name(str(spec["teaching_shape_note"]), name)
+    spec["language_note"] = note
+    return spec, note
+
+
+_PHASE_TO_PLAN_TYPE = {"welcome": "welcome", "agenda": "agenda", "concept": "concept", "problem": "problem", "walkthrough": "walkthrough", "faq": "faq", "recap": "recap",
+                       "quiz": "quiz", "instructor_note": "instructor_note", "announcement": "announcement", "custom": "custom"}
+
+
+def _apply_card_to_plan_entry(pc: dict, card) -> None:
+    """Copy what a written card is now into its outline entry: title, type, whether it carries code, and the language named in its plan note."""
+    from agents import script_settings as _ss
+    if (card.title or "").strip():
+        pc["title"] = card.title.strip()
+    kind = _PHASE_TO_PLAN_TYPE.get(str(card.pedagogical_phase or "").lower().replace(" ", "_"))
+    if kind:
+        pc["card_type"] = kind
+    has_code = bool((card.code_snippet or "").strip())
+    pc["has_code"] = has_code
+    if has_code and card.code_language:
+        mine = dict(_ss.LANGUAGES).get(str(card.code_language).lower().strip())
+        note = pc.get("teaching_shape_note")
+        if mine and isinstance(note, str) and note:
+            pc["teaching_shape_note"] = _swap_language_name(note, mine)
+
+
+def _sync_plan_with_card(db: Session, script, card) -> None:
+    """The outline is the plan of the cards on screen. When a written card's title, type, code or code language changes (Edit, Chat, Undo, Redo), the outline's entry for that card
+    follows: its title, its type, whether it carries code, and the programming language named in its plan note. No model call. Only when the plan has an entry for each written card."""
+    import re
+    from agents import script_settings as _ss
+    from agents.outliner import refresh_plan
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return
+    planned = [c for _sid, c in _outline_card_list(outline)]
+    total = db.query(ScriptCard).filter(ScriptCard.script_id == script.id).count()
+    if len(planned) < total or not 1 <= card.card_index <= len(planned):          # cards still to write are in the plan too, so the plan may be longer than the written cards
+        return
+    _apply_card_to_plan_entry(planned[card.card_index - 1], card)
+    refresh_plan(outline)
+    script.outline_json = json.dumps(outline)
+
+
 def _after_text_change(db: Session, script, card, minutes_were_asked: bool = False, words_before: Optional[int] = None) -> dict:
     """What the SME must be told after a card's words changed: its new time (when the words need a different one), and whether the class is now over or under its length."""
     out = {}
@@ -6903,6 +7165,7 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
         code_run = _fix_and_run_card_code(card)          # run it now, and let the AI fix it once if it does not run
     _reopen_if_approved(db, script_id, _actor)
     extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None, words_before=_words_before)
+    _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
     db.commit()
     db.refresh(card)
 
@@ -7215,6 +7478,7 @@ def undo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     if not undo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to undo on this card.")
     _rerun_code_after_history(card)
+    _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
     db.commit()
     return _history_answer(db, card)
 
@@ -7227,6 +7491,7 @@ def redo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     if not redo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to redo on this card.")
     _rerun_code_after_history(card)
+    _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
     db.commit()
     return _history_answer(db, card)
 

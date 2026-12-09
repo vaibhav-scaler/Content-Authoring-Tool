@@ -188,6 +188,7 @@ class OutlineResponse(BaseModel):
     plan_summary: Optional[Dict[str, Any]] = None      # the SME's beginner/advanced split and code ratio, as planned
     continuity: Optional[Dict[str, Any]] = None        # the class before this one (and whether its script is approved) and the upcoming classes not to teach
     overlap_analysis: Optional[str] = "No overlap detected with previous/subsequent classes in module."
+    language_stale: Optional[Dict[str, Any]] = None      # per card: the outline text that still names another language than the card's code
     agenda_items: Optional[List[str]] = None             # the SME's agenda items, for the Add card form
     edit_notes: Optional[List[str]] = None                 # what an add or delete did, in plain words, for the screen to say
     instruction_notes: Optional[List[str]] = None          # what the SME asked for in Regenerate outline that could not be done, so the screen can say so

@@ -1492,6 +1492,11 @@ def _wording_ratio(a: str, b: str) -> float:
     return len(wa & wb) / min(len(wa), len(wb)) if wa and wb else 0.0
 
 
+def _program_faq(card: Dict[str, Any]) -> bool:
+    """An FAQ card about how the program runs (PSP, attendance, contests, the dashboard). A class that is itself about those topics (the switch is off) has none."""
+    return card.get("card_type") == "faq" and is_logistics(card)
+
+
 def snap_agenda_wording(outline: Dict[str, Any], agendas: Optional[List[str]]) -> Dict[str, Any]:
     """The SME's agenda items keep the SME's own words. The model sometimes rewrites them ("Common Pitfalls, Hallucinations, and Best Practices" becomes "Common AI Pitfalls:
     Hallucinations, Bias, and Context Window Limits"). Every listed item that is a rewording of one agenda item (at least half its significant words in common, and clearly closer
@@ -1500,9 +1505,12 @@ def snap_agenda_wording(outline: Dict[str, Any], agendas: Optional[List[str]]) -
     items = [str(a).strip() for a in (agendas or []) if str(a).strip()]
     if not items or not isinstance(outline, dict) or not outline.get("sections"):
         return outline
+    from agents.card_summary import fresh as _summary_fresh, signature as _summary_sig
     exact = {re.sub(r"\s+", " ", a).lower(): a for a in items}
     fixed = 0
-    for c in _cards_in_order(outline):
+    all_cards = _cards_in_order(outline)
+    had_summary = {id(c): _summary_fresh(c) is not None for c in all_cards}          # a summary that was current stays current when only the agenda wording is put back
+    for c in all_cards:
         if c.get("card_type") == "agenda":
             if list(c.get("agenda_items") or []) != items:
                 c["agenda_items"] = list(items)
@@ -1522,6 +1530,15 @@ def snap_agenda_wording(outline: Dict[str, Any], agendas: Optional[List[str]]) -
             else:
                 new.append(x)
         c["agenda_items"] = list(dict.fromkeys(new))
+    # a card about how the program runs (PSP, attendance, contests, the dashboard) teaches none of the class's agenda items: when other cards already carry them, it lists none
+    taught = {a for c in all_cards if c.get("card_type") not in ("agenda",) and not _program_faq(c) for a in (c.get("agenda_items") or [])}
+    for c in all_cards:
+        if _program_faq(c) and c.get("agenda_items") and all(a in taught for a in c["agenda_items"]):
+            c["agenda_items"] = []
+            fixed += 1
+    for c in all_cards:
+        if had_summary.get(id(c)) and c.get("ai_summary"):
+            c["summary_sig"] = _summary_sig(c)
     if fixed:
         outline.setdefault("auto_adjustments", []).append("Put the SME's own wording back on the agenda items the model had reworded.")
     return outline

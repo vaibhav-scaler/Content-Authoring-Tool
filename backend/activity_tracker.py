@@ -46,6 +46,7 @@ ROUTES = [
     ("DELETE", r"^/api/scripts/(?P<id>\d+)/cards/\d+/quiz$", "Quiz Deleted", "Deleted a quiz from a card in '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/visual$", "Visual Added", "Added a picture to a card in '{name}'", "script", None),
     ("DELETE", r"^/api/scripts/(?P<id>\d+)/cards/\d+/visual$", "Visual Deleted", "Deleted a picture from a card in '{name}'", "script", None),
+    ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/update-plan-language$", "Outline Updated For Language", "Updated a card's outline text for its language in '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/quiz/regenerate$", "Quiz Regenerated", "Regenerated a quiz in '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/cards/\d+/quiz/approve$", "Quiz Approved", "Approved a quiz in '{name}'", "script", None),
     ("PUT", r"^/api/scripts/(?P<id>\d+)/visuals/[^/]+$", "Visual Edited", "Edited a visual in '{name}'", "script", None),
