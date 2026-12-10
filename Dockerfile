@@ -9,11 +9,12 @@ ENV PORT=8000
 # Set work directory
 WORKDIR /app
 
-# Install system dependencies (build-essential, curl, nodejs for code runner)
+# Install system dependencies (build-essential, curl, nodejs and a JDK so the code runner can run JavaScript and Java)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     nodejs \
+    default-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install

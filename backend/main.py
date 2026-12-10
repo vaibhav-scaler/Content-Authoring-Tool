@@ -3056,26 +3056,53 @@ _AGENDA_ITEM_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+(.*)$")
 _AGENDA_MINUTES = re.compile(r"\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min)\b|time to be decided", re.I)
 
 
-def _note_agenda_timing_choice(db: Session, script, card) -> None:
-    """The SME changed the agenda card by hand or with Chat. When its list of items now has no minutes, remember that choice in the plan and write the list cleanly (the items, no times),
-    so the next time change on any card does not put the minutes back. When the list gives minutes again, forget it. No model call."""
+_MINUTES_TAIL = re.compile(r"\s*\((?:about\s+)?(?:\d+(?:\.\d+)?\s*(?:minutes?|mins?|min)|time to be decided)\)\s*$", re.I)
+
+
+def _agenda_choice_after_change(db: Session, script_id: int, card, rewrite: bool = True) -> None:
+    """Called right after a card's words were set and before anything is saved. Nothing is saved while it runs, so the SME's change and the clean rewrite of the agenda list that follows
+    from it are ONE entry in the card's Undo history (a second entry would make the first Undo seem to do nothing)."""
     if str(card.pedagogical_phase or "").lower() != "agenda":
         return
-    items = [m.group(1) for m in (_AGENDA_ITEM_LINE.match(l) for l in (card.content_script or "").split("\n")) if m]
-    if len(items) < 2:
+    with db.no_autoflush:
+        script = db.query(Script).filter(Script.id == script_id).first()
+        if script is not None:
+            _note_agenda_timing_choice(db, script, card, rewrite=rewrite)
+
+
+def _note_agenda_timing_choice(db: Session, script, card, rewrite: bool = True) -> None:
+    """The SME changed the agenda card by hand or with Chat. Two choices are remembered in the plan so nothing undoes them later (a card's time change rebuilds the list):
+    1. the list has no minutes: the items are listed without times; 2. the list has other items than the plan's (one removed, one added, or reordered): the SME's list is the agenda
+    card's list. When the list gives minutes again, or matches the plan again, the choice is forgotten. No model call."""
+    if str(card.pedagogical_phase or "").lower() != "agenda":
         return
-    untimed = not any(_AGENDA_MINUTES.search(i) for i in items)
+    labels = [_MINUTES_TAIL.sub("", m.group(1)).strip() for m in (_AGENDA_ITEM_LINE.match(l) for l in (card.content_script or "").split("\n")) if m]
+    raw = [m.group(1) for m in (_AGENDA_ITEM_LINE.match(l) for l in (card.content_script or "").split("\n")) if m]
+    if len(labels) < 2:
+        return
     try:
         outline = json.loads(script.outline_json) if script.outline_json else None
     except ValueError:
         return
-    if not isinstance(outline, dict) or bool(outline.get("agenda_untimed")) == untimed:
+    if not isinstance(outline, dict):
+        return
+    untimed = not any(_AGENDA_MINUTES.search(i) for i in raw)
+    from agents.timeline import agenda_timing, with_class_segments
+    from agents.rule_checker import covered
+    cards_ = [c for _sid, c in _outline_card_list(outline)]
+    base = [t["item"] for t in with_class_segments(cards_, agenda_timing(cards_, _script_scope(script)[1]))]
+    same = len(labels) == len(base) and all(covered(l, [b], threshold=0.6) or covered(b, [l], threshold=0.6) for l, b in zip(labels, base))
+    custom = None if same else labels
+    if bool(outline.get("agenda_untimed")) == untimed and outline.get("agenda_custom_items") == custom:
         return
     outline["agenda_untimed"] = untimed
+    if custom:
+        outline["agenda_custom_items"] = custom
+    else:
+        outline.pop("agenda_custom_items", None)
     script.outline_json = json.dumps(outline)
-    db.flush()
-    if untimed:
-        _refresh_agenda_card(db, script)                           # the same items, listed without minutes, as the SME asked
+    if rewrite:
+        _refresh_agenda_card(db, script)                           # written cleanly from the remembered choice: the SME's items, with or without minutes
 
 
 def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
@@ -3090,6 +3117,14 @@ def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     if _untimed_agenda(script):
         return [{**t, "untimed": True} for t in timing]
     full = with_class_segments(cards, timing) if whole_class else timing
+    custom = outline.get("agenda_custom_items")
+    if isinstance(custom, list) and custom:                          # the SME's own list for the agenda card: their items in their order, with the minutes of the ones the plan has
+        from agents.rule_checker import covered
+        mine = []
+        for label in custom:
+            m = next((t for t in full if covered(str(label), [t["item"]], threshold=0.6) or covered(t["item"], [str(label)], threshold=0.6)), None)
+            mine.append({**m, "item": str(label)} if m else {"item": str(label), "minutes": 0, "untimed": True})
+        full = mine
     if _agenda_without_times(script):                              # the SME asked for the agenda card without minutes: the same list, items only
         return [{**t, "untimed": True} for t in full]
     return full
@@ -6030,7 +6065,7 @@ def _put_agenda_in_welcome(script, db: Session) -> None:
         return
     body = ensure_agenda_block(card.content_script, timing)
     if body != card.content_script:
-        card.content_script = body
+        _set_card_text_quietly(card, body)
         db.commit()
 
 
@@ -6263,6 +6298,8 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         card.code_snippet = payload.code_snippet
     if payload.code_language is not None:
         card.code_language = payload.code_language
+    if payload.content_script is not None:
+        _agenda_choice_after_change(db, script_id, card)           # the agenda card's own list: minutes off, items removed or added
     if payload.is_approved is not None:
         card.is_approved = payload.is_approved
     elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.code_snippet, payload.code_language)):
@@ -6285,9 +6322,6 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
     extras = {}
     if any(v is not None for v in (payload.title, payload.pedagogical_phase, payload.code_snippet, payload.code_language)):
         _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
-        db.commit()
-    if payload.content_script is not None:
-        _note_agenda_timing_choice(db, db.query(Script).filter(Script.id == script_id).first(), card)
         db.commit()
     if payload.content_script is not None or payload.title is not None or payload.duration_mins is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
@@ -6778,6 +6812,16 @@ def _fmt_minutes(x: float) -> str:
     return f"{text} minute" + ("" if x == 1 else "s")
 
 
+def _set_card_text_quietly(card, text: str) -> None:
+    """The card's words rewritten by the app itself (the agenda list rebuilt from the plan), not by the SME: the rewrite is not a step of the card's Undo history, so Undo and Redo keep
+    meaning what the SME did. When the SME's own change to the same card is waiting to be saved, that change keeps its place in the history and this rewrite joins it."""
+    pending = card.__dict__.get("_card_old") or {}
+    had_pending = "content_script" in pending
+    card.content_script = text
+    if not had_pending:
+        (card.__dict__.get("_card_old") or {}).pop("content_script", None)
+
+
 def _refresh_agenda_card(db: Session, script) -> bool:
     """The agenda card reads the class's times aloud. When a card's time changes, the written agenda card's list is rebuilt from the plan so it never states old minutes.
     Returns True when the card's text changed."""
@@ -6789,7 +6833,7 @@ def _refresh_agenda_card(db: Session, script) -> bool:
         from agents.timeline import ensure_agenda_block
         new = ensure_agenda_block(card.content_script, _agenda_timing_for(script, outline, whole_class=True), force=True)
         if new != card.content_script:
-            card.content_script = new
+            _set_card_text_quietly(card, new)
             return True
     except Exception as e:
         print(f"Agenda card not refreshed: {str(e)[:100]}")
@@ -7245,6 +7289,7 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     refined_script = keep_markers(card.content_script or "", refined_script)                  # an edit of the words cannot lose the quiz, picture or code marker the card had
     _words_before = len(_spoken_words(card.content_script or ""))
     card.content_script = refined_script
+    _agenda_choice_after_change(db, script_id, card)
     card.is_approved = False                              # Chat changed the card, so the card's own approval is taken back
     if code_changed:
         card.code_snippet, card.code_language = new_code, new_lang
@@ -7252,7 +7297,6 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     _reopen_if_approved(db, script_id, _actor)
     extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None, words_before=_words_before)
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
-    _note_agenda_timing_choice(db, db.query(Script).filter(Script.id == script_id).first(), card)
     db.commit()
     db.refresh(card)
 
@@ -7566,6 +7610,7 @@ def undo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
         raise HTTPException(status_code=409, detail="There is nothing to undo on this card.")
     _rerun_code_after_history(card)
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
+    _agenda_choice_after_change(db, script_id, card, rewrite=False)          # the remembered agenda choice follows the restored text; the text stays exactly as restored
     db.commit()
     return _history_answer(db, card)
 
@@ -7579,6 +7624,7 @@ def redo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
         raise HTTPException(status_code=409, detail="There is nothing to redo on this card.")
     _rerun_code_after_history(card)
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
+    _agenda_choice_after_change(db, script_id, card, rewrite=False)
     db.commit()
     return _history_answer(db, card)
 
