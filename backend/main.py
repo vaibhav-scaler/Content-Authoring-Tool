@@ -3043,6 +3043,41 @@ def _untimed_agenda(script) -> bool:
     return any("no times" in r for r in _style_rules_for(script))
 
 
+def _agenda_without_times(script) -> bool:
+    """True when the SME asked for the agenda card to list its items without minutes (Chat or Edit on the agenda card): the plan remembers it, so nothing puts the times back."""
+    try:
+        o = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return False
+    return bool(isinstance(o, dict) and o.get("agenda_untimed"))
+
+
+_AGENDA_ITEM_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+(.*)$")
+_AGENDA_MINUTES = re.compile(r"\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min)\b|time to be decided", re.I)
+
+
+def _note_agenda_timing_choice(db: Session, script, card) -> None:
+    """The SME changed the agenda card by hand or with Chat. When its list of items now has no minutes, remember that choice in the plan and write the list cleanly (the items, no times),
+    so the next time change on any card does not put the minutes back. When the list gives minutes again, forget it. No model call."""
+    if str(card.pedagogical_phase or "").lower() != "agenda":
+        return
+    items = [m.group(1) for m in (_AGENDA_ITEM_LINE.match(l) for l in (card.content_script or "").split("\n")) if m]
+    if len(items) < 2:
+        return
+    untimed = not any(_AGENDA_MINUTES.search(i) for i in items)
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return
+    if not isinstance(outline, dict) or bool(outline.get("agenda_untimed")) == untimed:
+        return
+    outline["agenda_untimed"] = untimed
+    script.outline_json = json.dumps(outline)
+    db.flush()
+    if untimed:
+        _refresh_agenda_card(db, script)                           # the same items, listed without minutes, as the SME asked
+
+
 def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     """The class agenda, each item with the minutes of the cards that teach it, for the agenda card. whole_class adds the opening and the recap,
     so the minutes read aloud add up to the class length."""
@@ -3054,7 +3089,10 @@ def _agenda_timing_for(script, outline, whole_class: bool = False) -> list:
     timing = agenda_timing(cards, agendas)
     if _untimed_agenda(script):
         return [{**t, "untimed": True} for t in timing]
-    return with_class_segments(cards, timing) if whole_class else timing
+    full = with_class_segments(cards, timing) if whole_class else timing
+    if _agenda_without_times(script):                              # the SME asked for the agenda card without minutes: the same list, items only
+        return [{**t, "untimed": True} for t in full]
+    return full
 
 
 
@@ -6248,6 +6286,9 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
     if any(v is not None for v in (payload.title, payload.pedagogical_phase, payload.code_snippet, payload.code_language)):
         _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
         db.commit()
+    if payload.content_script is not None:
+        _note_agenda_timing_choice(db, db.query(Script).filter(Script.id == script_id).first(), card)
+        db.commit()
     if payload.content_script is not None or payload.title is not None or payload.duration_mins is not None:
         script_ = db.query(Script).filter(Script.id == script_id).first()
         extras = _after_text_change(db, script_, card, minutes_were_asked=payload.duration_mins is not None, words_before=locals().get('_words_before'))
@@ -7211,6 +7252,7 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
     _reopen_if_approved(db, script_id, _actor)
     extras = _after_text_change(db, db.query(Script).filter(Script.id == script_id).first(), card, minutes_were_asked=asked_minutes is not None, words_before=_words_before)
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)          # the outline shows the card as it is now
+    _note_agenda_timing_choice(db, db.query(Script).filter(Script.id == script_id).first(), card)
     db.commit()
     db.refresh(card)
 
