@@ -628,7 +628,7 @@ def _call_with_retries(effective_provider, messages, system, max_tokens, tempera
             if "credit balance" in low or "insufficient credit" in low or status == 402 or ("billing" in low and status in (400, 402, 403)):
                 raise LLMUnavailable(f"The {_names(effective_provider)} account has no credit left. Add credit, then try again.")
             retryable = status in (408, 409, 429, 500, 502, 503, 504, 529) or any(
-                k in low for k in ("overloaded", "rate_limit", "rate limit", "timed out", "timeout", "connection"))
+                k in low for k in ("overloaded", "rate_limit", "rate limit", "timed out", "timeout", "connection", "provider returned error"))      # OpenRouter's wording when the model's own provider failed behind it
             if not retryable:
                 raise LLMUnavailable(f"{_names(effective_provider)} could not answer: {error_text[:240]}")
             log.warning("%s call failed (attempt %d): %s", effective_provider, attempt, error_text[:200])
