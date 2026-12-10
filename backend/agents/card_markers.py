@@ -40,7 +40,11 @@ def has_visual_marker(text: str, visual_id: str) -> bool:
     return bool(re.search(r"\[\[\s*VISUAL\s*:\s*" + re.escape(str(visual_id)) + r"\s*(?:\|[^\]]*)?\]\]", text or "", re.I))
 
 
-POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|a)\s+(?:same\s+)?(?:sketch\s+as\s+a\s+)?(?:diagram|flow\s?chart|picture|matrix)|(?:diagram|picture)\s+(?:above|below)|(?:as|in)\s+a\s+diagram|notice\s+the\s+arrow)\b", re.I)
+_VISUAL_NOUN = r"(?:diagram|flow\s?chart|chart|figure|illustration|drawing|animation|picture|matrix\s+(?:diagram|chart|table))"
+_DRAWN_NOUN = r"(?:diagram|flow\s?chart|chart|figure|illustration|drawing|animation|matrix\s+(?:diagram|chart|table))"          # "a picture" is too often an idiom ("get a picture of")
+POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|following|above|below)\s+(?:same\s+)?(?:(?!big\b)\w+\s+)?(?:sketch\s+as\s+a\s+)?" + _VISUAL_NOUN + r"s?\b"
+                              r"|(?<!big )\b" + _VISUAL_NOUN + r"s?\s+(?:above|below|on\s+(?:the\s+)?screen)|(?:here\s+is|here's|this\s+is|we\s+(?:draw|use))\s+an?\s+(?:\w+\s+)?" + _DRAWN_NOUN + r"\b"
+                              r"|(?:as|in|with)\s+an?\s+" + _DRAWN_NOUN + r"\b|(?:notice|follow|watch|look\s+at)\s+the\s+(?:arrows?|boxes))", re.I)
 
 
 def _pointer_paragraph(paragraphs):
