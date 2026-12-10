@@ -1270,6 +1270,7 @@ function updateScriptTabs(view) {
 function applyOutlineViewOnly() {
   outlineViewOnly = true;
   ["outlineRethinkBtn", "outlineGtgBtn", "outlineAiNotice"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = "none"; });
+  document.querySelectorAll(".btn-delete-card").forEach(b => { b.title = b.title.replace(/^Delete Card (\d+).*$/, "Delete Card $1: the written card is deleted and this outline follows it"); });
   document.getElementById("outlineLockedNote")?.remove();
   const note = document.createElement("div");
   note.id = "outlineLockedNote";
@@ -2703,7 +2704,7 @@ function renderOutlineGate(outlineData) {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:3px;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
             Chat
           </button>
-          ${outlineCardIsProtected(c) ? "" : `<button type="button" class="btn btn-edit btn-delete-card" onclick="deleteOutlineCard(${c.card_index})" title="Delete Card ${c.card_index}">Delete</button>`}
+          ${outlineCardIsProtected(c) ? "" : `<button type="button" class="btn btn-edit btn-delete-card" onclick="deleteOutlineCard(${c.card_index})" title="${outlineViewOnly ? `Delete Card ${c.card_index}: the written card is deleted and this outline follows it` : `Delete Card ${c.card_index}`}">Delete</button>`}
         </div>
       </div>
     `;
@@ -2983,6 +2984,12 @@ function reportOutlineChange(data) {
 async function deleteOutlineCard(cardIndex) {
   const card = (currentOutlineCards || []).find(c => c.card_index === cardIndex);
   const name = card ? ` "${card.title}"` : "";
+  if (outlineViewOnly) {                       // the cards are written: the outline cannot drop a card by itself, so this deletes the written card, and the outline follows it
+    await deleteWrittenCard(cardIndex, card ? card.title : "");
+    if (typeof smeView !== "undefined" && smeView === "outline") return;
+    await window.scriptTab("outline");        // back to the outline, now without the card
+    return;
+  }
   let preview = null;
   try {
     const pr = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/cards/${cardIndex}/delete-preview`);
