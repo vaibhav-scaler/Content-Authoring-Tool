@@ -262,6 +262,7 @@ class ScriptCardOut(BaseModel):
     visual_note: Optional[str] = None     # why a placeholder was used
     sources: Optional[List[Dict[str, Any]]] = None
     is_approved: bool = False
+    visual_missing: bool = False              # the card's words point at a diagram or picture that the card does not have
     undo_count: int = 0                        # how many earlier versions of this card's words can be put back
     redo_count: int = 0                        # how many undone versions can be put back again
     starts_at_sec: Optional[float] = None      # where this card starts on the class clock, counted from the first word of the class

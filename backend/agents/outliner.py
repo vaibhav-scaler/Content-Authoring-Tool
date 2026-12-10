@@ -560,12 +560,58 @@ def normalize_visual_cards(outline: Dict[str, Any]) -> Dict[str, Any]:
             "prompt": v.get("prompt") or v.get("title") or "",
             "elements": [str(e) for e in (v.get("elements") or [])][:LIMITS["max_diagram_nodes"]],
             "status": "planned",
+            **({"promised": True} if v.get("promised") else {}),
         })
     limit = max(LIMITS["min_diagrams"], (len(cards) + 1) // 2)
-    visuals = visuals[:limit]
+    promised = [v for v in visuals if v.get("promised")]            # a visual the card's own plan note promises is never cut by the cap: the card would talk about a picture that is not there
+    visuals = [v for v in visuals if not v.get("promised")][:max(0, limit - len(promised))] + promised
+    visuals.sort(key=lambda v: v["visual_id"])
     outline["visual_cards"] = visuals
     for c in cards.values():
         c["visuals_planned"] = [v["visual_id"] for v in visuals if v["parent_card_id"] == c.get("card_id")]
+    return outline
+
+
+_PROMISES_VISUAL = re.compile(r"\b(?:diagrams?|flow\s?charts?|flows?\s+diagrams?|matrix|pictures?|illustrations?|visuali[sz](?:e|es|ed|ing|ation))\b", re.I)
+_NO_VISUAL = re.compile(r"\b(?:no|without|free of|not|never)\s+(?:a\s+|any\s+)?(?:diagrams?|pictures?|visuals?|images?)\b", re.I)
+_VISUAL_CARD_TYPES = ("concept", "problem", "walkthrough", "faq", "recap")
+
+
+def promises_visual(*texts: Any) -> bool:
+    """True when a card's plan note says the card shows a diagram, picture, matrix or flow chart (and does not say it has none)."""
+    text = " ".join(str(t or "") for t in texts)
+    return bool(_PROMISES_VISUAL.search(text)) and not _NO_VISUAL.search(text)
+
+
+def plan_promised_visuals(outline: Dict[str, Any]) -> Dict[str, Any]:
+    """A teaching card whose plan note promises a diagram gets one planned, outside the cap on how many visuals a class has. Without it the written card says "here is the diagram" and
+    nothing is drawn. By code, no model call; the visual writer expands the plain request later."""
+    if not isinstance(outline, dict) or not outline.get("sections"):
+        return outline
+    visuals = list(outline.get("visual_cards") or [])
+    taken = {str(v.get("visual_id")) for v in visuals}
+    added = []
+    for c in _cards_in_order(outline):
+        if str(c.get("card_type") or "").lower() not in _VISUAL_CARD_TYPES or c.get("visuals_planned"):
+            continue
+        if any(v.get("parent_card_id") == c.get("card_id") for v in visuals):
+            continue
+        note = " ".join(str(c.get(k) or "") for k in ("teaching_shape_note", "ai_summary"))
+        if not promises_visual(note):
+            continue
+        n = 1
+        while f"V{n:02d}" in taken:
+            n += 1
+        vid = f"V{n:02d}"
+        taken.add(vid)
+        topic = str(c.get("title") or "this card").split(":")[0].strip()
+        visuals.append({"visual_id": vid, "parent_card_id": c.get("card_id"), "kind": "diagram", "title": f"{topic}: the picture", "promised": True,
+                        "prompt": f"A simple flow diagram for this card, using the class's running example. The card's plan says: {note.strip()[:300]}", "elements": []})
+        added.append(vid)
+    if added:
+        outline["visual_cards"] = visuals
+        outline.setdefault("auto_adjustments", []).append(f"Planned visual card(s) {', '.join(added)}, because the plan notes of those cards promise a diagram.")
+        outline = normalize_visual_cards(outline)
     return outline
 
 
@@ -1639,7 +1685,7 @@ def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target
         outline = finalize_plan(outline, beginner_pct, code_ratio, agendas=agendas, target_minutes=target_minutes, kit_topics=kit_topics)
     outline = one_card_per_agenda_item(outline, agendas)                         # finishing the plan can fold a card into another: an item is still taught in one card only
     outline = settle_break(outline, agendas, target_minutes)
-    return outline
+    return plan_promised_visuals(outline)
 
 
 NOTE_LIKE_TYPES = ("announcement", "instructor_note", "custom")      # sections the SME adds that are not agenda topics: an announcement, a note for the instructor, any other section

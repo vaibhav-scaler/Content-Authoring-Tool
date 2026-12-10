@@ -4593,6 +4593,7 @@ function renderCardsStream(cards) {
         ${quizAt ? "" : quizHtml}
         ${sourcesHtml}
 
+        ${c.visual_missing ? `<div class="card-visual-missing" role="note">This card talks about a diagram, but it has none. <button type="button" class="script-card-action-btn" onclick="addCardVisual(${Number(c.card_index)})">Add the diagram</button></div>` : ""}
         <div class="script-card-actions" id="card-actions-${c.id}">
           ${scriptApproved ? "" : `<button type="button" class="${gtgBtnClass}" id="card-gtg-btn-${c.id}" onclick="toggleCardApproval(${c.id}, ${c.card_index})">
             ${gtgBtnText}

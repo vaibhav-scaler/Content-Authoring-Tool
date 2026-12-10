@@ -5347,3 +5347,5 @@ body:not(.dark-theme) .app-header .app-logo { filter: brightness(0) invert(1); }
 /* An outline card whose plan text still names another programming language than its code */
 .outline-lang-stale { margin: 8px 0; padding: 8px 10px; border: 1px solid #f59e0b; background: #fef3c7; color: #78350f; border-radius: 8px; font-size: 0.8rem; line-height: 1.4; }
 .outline-lang-stale .btn { margin-top: 6px; padding: 3px 10px; font-size: 0.78rem; }
+
+.card-visual-missing{margin:8px 0;padding:8px 12px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f;border-radius:8px;font-size:.88rem;display:flex;gap:10px;align-items:center;flex-wrap:wrap}

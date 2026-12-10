@@ -3059,6 +3059,30 @@ _AGENDA_MINUTES = re.compile(r"\b\d+(?:\.\d+)?\s*(?:minutes?|mins?|min)\b|time t
 _MINUTES_TAIL = re.compile(r"\s*\((?:about\s+)?(?:\d+(?:\.\d+)?\s*(?:minutes?|mins?|min)|time to be decided)\)\s*$", re.I)
 
 
+_ASKS_NO_TIMES = re.compile(r"\b(?:remove|without|no|hide|drop|delete|skip|don'?t\s+(?:show|say|mention|read|give|want)|do\s+not\s+(?:show|say|mention|read|give|want)|stop\s+(?:showing|saying))\b[^.\n]*\b(?:times?|timings?|minutes?|mins?|duration)\b"
+                            r"|\b(?:times?|timings?|minutes?|duration)\b[^.\n]*\b(?:remove|removed|not\s+(?:needed|required|show)|don'?t\s+(?:want|need))", re.I)
+_MIN = r"\d+(?:\.\d+)?\s*(?:minutes?|mins?)"
+_TIME_SENTENCE = re.compile(r"[^.!?\n]*(?:times?\s+add\s+up|how\s+long\s+(?:it|each|every)[^.!?\n]*take|each\s+item\s+has\s+about)[^.!?\n]*[.!?][ \t]*", re.I)
+
+
+def _asks_for_no_times(message: str) -> bool:
+    return bool(_ASKS_NO_TIMES.search(message or ""))
+
+
+def _without_minutes(text: str) -> str:
+    """The agenda card's words with every minute given to an item taken out, however the list is written: "(7 minutes)" after an item, ", about 8 minutes." in a sentence,
+    "About 10 minutes." as a sentence of its own, and the lines that only explain the times. The total of the class ("the full 120 minutes") stays."""
+    out = _TIME_SENTENCE.sub("", text or "")
+    out = re.sub(r"\s*\((?:about\s+)?" + _MIN + r"\)", "", out, flags=re.I)
+    out = re.sub(r",?\s*\b(?:about|around|roughly)\s+" + _MIN + r"(?=\s*[.!;,]|\s*$)", "", out, flags=re.I | re.M)
+    out = re.sub(r",\s*(?:" + _MIN + r"|time to be decided)(?=\s*[.!;]|\s*$)", "", out, flags=re.I | re.M)       # "Printing, 7 minutes." the way the timed list is written
+    out = re.sub(r"\s*\(time to be decided\)", "", out, flags=re.I)
+    out = re.sub(r"(?<=[?!.:])\s+(?:About|Around|Roughly)\s+" + _MIN + r"\s*\.", "", out)
+    out = re.sub(r"(?m)^(\s*(?:\d+[.)]|[-*])\s+.*?)\s*[-\u2013\u2014:,]\s*" + _MIN + r"\s*$", r"\1", out)
+    out = re.sub(r"([?!])\.", r"\1", out)
+    return re.sub(r"[ \t]+\n", "\n", out)
+
+
 def _agenda_choice_after_change(db: Session, script_id: int, card, rewrite: bool = True) -> None:
     """Called right after a card's words were set and before anything is saved. Nothing is saved while it runs, so the SME's change and the clean rewrite of the agenda list that follows
     from it are ONE entry in the card's Undo history (a second entry would make the first Undo seem to do nothing)."""
@@ -6045,6 +6069,16 @@ def review_card_source(script_id: int, card_index: int, payload: SourceReviewReq
             "left_to_check": len(_references_to_check(db.query(Script).filter(Script.id == script_id).first()))}
 
 
+_POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|a)\s+(?:same\s+)?(?:sketch\s+as\s+a\s+)?(?:diagram|flow\s?chart|picture|matrix)|(?:diagram|picture)\s+(?:above|below)|(?:as|in)\s+a\s+diagram|notice\s+the\s+arrow)\b", re.I)
+
+
+def _visual_missing(card, visual_data) -> bool:
+    """True when a teaching card's words point at a diagram or picture ("here is the same sketch as a diagram", "notice the arrow") and the card has none."""
+    if visual_data or str(card.pedagogical_phase or "").lower().replace(" ", "_") not in ("concept", "problem", "walkthrough", "faq", "recap"):
+        return False
+    return bool(_POINTS_AT_VISUAL.search(card.content_script or ""))
+
+
 def _with_link_sources(body, sources, approved_urls):
     """The card's sources plus an entry for each link its text gives, so every link shows its source."""
     from agents.sources import add_link_sources
@@ -6133,6 +6167,7 @@ def _build_script_detail(script_id: int, db: Session):
                         if visual_data else None,
             sources=_with_link_sources(c.content_script, json.loads(c.sources_json) if c.sources_json else None, approved_urls),
             is_approved=c.is_approved,
+            visual_missing=_visual_missing(c, visual_data),
             undo_count=history_counts.get(c.id, {}).get("undo", 0), redo_count=history_counts.get(c.id, {}).get("redo", 0),
             starts_at_sec=clock_by_card[c.card_index]["start_sec"], ends_at_sec=clock_by_card[c.card_index]["end_sec"],
             spoken_words=(_spoken_words(c.content_script) if (c.pedagogical_phase or "").lower() not in ("instructor_note", "instructor note") else None),
@@ -6832,6 +6867,8 @@ def _refresh_agenda_card(db: Session, script) -> bool:
             return False
         from agents.timeline import ensure_agenda_block
         new = ensure_agenda_block(card.content_script, _agenda_timing_for(script, outline, whole_class=True), force=True)
+        if _agenda_without_times(script):
+            new = _without_minutes(new)
         if new != card.content_script:
             _set_card_text_quietly(card, new)
             return True
@@ -6878,6 +6915,8 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
     new = round(max(lo, min(hi, words / wpm)), 1)
     if abs(new - cur) < 0.1:
         return None
+    from agents.card_history import note_minutes
+    note_minutes(db, card, cur)
     card.duration_mins, card.target_words = new, word_budget(new, profile)[0]
     try:
         outline = json.loads(script.outline_json) if script.outline_json else None
@@ -7287,6 +7326,18 @@ def chat_assist_card(script_id: int, payload: ChatAssistRequest, _actor: User = 
         raise HTTPException(status_code=502, detail="The AI gave an empty answer. Your card is unchanged; try again.")
     from agents.card_markers import keep_markers
     refined_script = keep_markers(card.content_script or "", refined_script)                  # an edit of the words cannot lose the quiz, picture or code marker the card had
+    if str(card.pedagogical_phase or "").lower() == "agenda":
+        _script_row = db.query(Script).filter(Script.id == script_id).first()
+        if _asks_for_no_times(payload.user_prompt) or _agenda_without_times(_script_row):       # the AI may leave minutes in; the words the SME asked to lose are taken out here, by code
+            refined_script = _without_minutes(refined_script)
+            if _asks_for_no_times(payload.user_prompt):
+                try:
+                    _o = json.loads(_script_row.outline_json) if _script_row.outline_json else None
+                    if isinstance(_o, dict) and not _o.get("agenda_untimed"):
+                        _o["agenda_untimed"] = True
+                        _script_row.outline_json = json.dumps(_o)
+                except ValueError:
+                    pass
     _words_before = len(_spoken_words(card.content_script or ""))
     card.content_script = refined_script
     _agenda_choice_after_change(db, script_id, card)
@@ -7591,6 +7642,19 @@ def _history_answer(db: Session, card: ScriptCard) -> dict:
     return {"status": "OK", "card_id": card.id, "undo_count": c["undo"], "redo_count": c["redo"]}
 
 
+def _plan_minutes_follow_card(script, card: ScriptCard) -> None:
+    """After Undo or Redo gave the card its earlier minutes back, the outline's planned time for that card says the same."""
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        return
+    planned = [c for _sid, c in _outline_card_list(outline)] if isinstance(outline, dict) and outline.get("sections") else []
+    if planned and 1 <= card.card_index <= len(planned):
+        planned[card.card_index - 1]["duration_sec"] = int(round(float(card.duration_mins or 0) * 60))
+        outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
+        script.outline_json = json.dumps(outline)
+
+
 def _rerun_code_after_history(card: ScriptCard) -> None:
     """Undo and Redo put back the card's code and words, but the saved run (its output and its step-by-step animation) belongs to the code the card had when it ran. Run the restored code again, so the
     output and the animation match it. No AI call; a card without code is left alone."""
@@ -7609,6 +7673,7 @@ def undo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     if not undo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to undo on this card.")
     _rerun_code_after_history(card)
+    _plan_minutes_follow_card(db.query(Script).filter(Script.id == script_id).first(), card)      # the minutes the edit moved come back with the words
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
     _agenda_choice_after_change(db, script_id, card, rewrite=False)          # the remembered agenda choice follows the restored text; the text stays exactly as restored
     db.commit()
@@ -7623,6 +7688,7 @@ def redo_card_change(script_id: int, card_id: int, _actor: User = Depends(script
     if not redo(db, card):
         raise HTTPException(status_code=409, detail="There is nothing to redo on this card.")
     _rerun_code_after_history(card)
+    _plan_minutes_follow_card(db.query(Script).filter(Script.id == script_id).first(), card)      # the minutes the edit moved come back with the words
     _sync_plan_with_card(db, db.query(Script).filter(Script.id == script_id).first(), card)
     _agenda_choice_after_change(db, script_id, card, rewrite=False)
     db.commit()
