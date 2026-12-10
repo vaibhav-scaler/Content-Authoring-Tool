@@ -40,15 +40,37 @@ def has_visual_marker(text: str, visual_id: str) -> bool:
     return bool(re.search(r"\[\[\s*VISUAL\s*:\s*" + re.escape(str(visual_id)) + r"\s*(?:\|[^\]]*)?\]\]", text or "", re.I))
 
 
+POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|a)\s+(?:same\s+)?(?:sketch\s+as\s+a\s+)?(?:diagram|flow\s?chart|picture|matrix)|(?:diagram|picture)\s+(?:above|below)|(?:as|in)\s+a\s+diagram|notice\s+the\s+arrow)\b", re.I)
+
+
+def _pointer_paragraph(paragraphs):
+    """The index of the first paragraph whose words introduce a diagram ("here is the same sketch as a diagram"), else None. Code, quiz and other markers are never it."""
+    for i, p in enumerate(paragraphs):
+        if re.match(r"\s*\[\[", p):
+            continue
+        if POINTS_AT_VISUAL.search(p):
+            return i
+    return None
+
+
+def visual_passage(text: str) -> str:
+    """What the card says where it introduces its diagram: that paragraph and the next one, which hold the names and arrows the picture must show."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", re.sub(r"\[\[[^\]]*\]\]", "", text or "")) if p.strip()]
+    i = _pointer_paragraph(paragraphs)
+    return " ".join(paragraphs[i:i + 2])[:420] if i is not None else ""
+
+
 def ensure_visual_marker(text: str, visual_id: str) -> str:
-    """The visual's marker after the first paragraph (where it helps most), unless the text already has it."""
+    """The visual's marker where the text introduces its diagram ("here is the same sketch as a diagram"); with no such place, after the first paragraph. Not added when the text has it."""
     text = (text or "").strip()
     if not visual_id or has_visual_marker(text, visual_id):
         return text
-    parts = re.split(r"\n\s*\n", text, maxsplit=1)
-    if len(parts) == 1:
+    paragraphs = re.split(r"\n\s*\n", text)
+    at = _pointer_paragraph(paragraphs)
+    at = 0 if at is None else at
+    if len(paragraphs) == 1:
         return (text + "\n\n" + visual_marker(visual_id)).strip()
-    return parts[0] + "\n\n" + visual_marker(visual_id) + "\n\n" + parts[1]
+    return "\n\n".join(paragraphs[:at + 1] + [visual_marker(visual_id)] + paragraphs[at + 1:])
 
 
 def drop_visual_marker(text: str, visual_id: str = "") -> str:

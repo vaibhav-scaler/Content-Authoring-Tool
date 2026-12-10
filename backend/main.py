@@ -6069,7 +6069,7 @@ def review_card_source(script_id: int, card_index: int, payload: SourceReviewReq
             "left_to_check": len(_references_to_check(db.query(Script).filter(Script.id == script_id).first()))}
 
 
-_POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|a)\s+(?:same\s+)?(?:sketch\s+as\s+a\s+)?(?:diagram|flow\s?chart|picture|matrix)|(?:diagram|picture)\s+(?:above|below)|(?:as|in)\s+a\s+diagram|notice\s+the\s+arrow)\b", re.I)
+from agents.card_markers import POINTS_AT_VISUAL as _POINTS_AT_VISUAL
 
 
 def _visual_missing(card, visual_data) -> bool:
@@ -6713,8 +6713,12 @@ def add_card_visual(script_id: int, card_index: int, payload: CardVisualAddReque
     while f"V{n:02d}" in taken:
         n += 1
     vid = f"V{n:02d}"
-    prompt = (payload.prompt or "").strip()[:400] or f"Show the main idea of \"{card.title}\" as a simple {'diagram' if want == 'diagram' else want}."
-    spec = {"visual_id": vid, "parent_card_id": pc.get("card_id"), "kind": want, "title": (prompt[:70] or card.title), "prompt": prompt, "elements": [],
+    from agents.card_markers import visual_passage
+    passage = visual_passage(card.content_script)
+    prompt = (payload.prompt or "").strip()[:400] or (
+        f"Draw the {'diagram' if want == 'diagram' else want} that this part of the card introduces, with exactly the names, values and arrows it gives (no other boxes): {passage}" if passage
+        else f"Show the main idea of \"{card.title}\" as a simple {'diagram' if want == 'diagram' else want}.")
+    spec = {"visual_id": vid, "parent_card_id": pc.get("card_id"), "kind": want, "title": ((payload.prompt or "").strip()[:70] or f"{str(card.title).split(':')[0].strip()}: the picture"), "prompt": prompt, "elements": [],
             "serves_agenda_items": list(pc.get("agenda_items") or []), "serves_outcomes": list(pc.get("outcomes") or []), "status": "planned"}
     outline.setdefault("visual_cards", []).append(spec)
     pc["visuals_planned"] = list(pc.get("visuals_planned") or []) + [vid]
