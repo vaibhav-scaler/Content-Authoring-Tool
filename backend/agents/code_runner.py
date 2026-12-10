@@ -361,12 +361,16 @@ def normalise_language(language: Optional[str], code: str = "") -> str:
     return ""
 
 
-def _limits():
-    """Applied in the child before it starts: CPU time, memory, file size, number of open files."""
+def _limits(jvm: bool = False):
+    """Applied in the child before it starts: CPU time, memory, file size, number of open files.
+    A JVM reserves far more address space than it uses (class space, code cache) and opens many files while it starts, so it is held
+    to -Xmx and a higher file limit instead of the address-space cap, which stops it before it prints anything."""
     import resource
     cpu = int(_timeout() * 3 + 2)
-    for name, value in (("RLIMIT_CPU", (cpu, cpu)), ("RLIMIT_FSIZE", (2_000_000, 2_000_000)), ("RLIMIT_NOFILE", (64, 64)),
-                        ("RLIMIT_AS", (MEMORY_LIMIT_BYTES, MEMORY_LIMIT_BYTES))):
+    limits = [("RLIMIT_CPU", (cpu, cpu)), ("RLIMIT_FSIZE", (2_000_000, 2_000_000)), ("RLIMIT_NOFILE", (512, 512) if jvm else (64, 64))]
+    if not jvm:
+        limits.append(("RLIMIT_AS", (MEMORY_LIMIT_BYTES, MEMORY_LIMIT_BYTES)))
+    for name, value in limits:
         try:
             resource.setrlimit(getattr(resource, name), value)
         except (ValueError, OSError):
@@ -385,12 +389,12 @@ def _clean_env(workdir: str) -> Dict[str, str]:
             "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def _exec(cmd, workdir: str, timeout: float) -> Dict[str, Any]:
+def _exec(cmd, workdir: str, timeout: float, jvm: bool = False) -> Dict[str, Any]:
     """Run one command in its own process group, kill the whole group on timeout, and cap the output."""
     started = time.time()
     try:
         proc = subprocess.Popen(cmd, cwd=workdir, env=_clean_env(workdir), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True, preexec_fn=_limits)
+                                stderr=subprocess.PIPE, start_new_session=True, preexec_fn=(lambda: _limits(jvm)))
     except OSError as e:
         return {"started": False, "error": str(e)}
     try:
@@ -484,15 +488,15 @@ def _run_java(code: str, expected_error: Optional[str]) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="run_") as wd:
         with open(os.path.join(wd, f"{name}.java"), "w", encoding="utf-8") as f:
             f.write(source)
-        compiled = _exec(["javac", "-J-Xmx160m", "-J-XX:+UseSerialGC", "-J-XX:TieredStopAtLevel=1", "-encoding", "UTF-8", f"{name}.java"], wd, _timeout() * 3)
+        compiled = _exec(["javac", "-J-Xmx256m", "-J-XX:+UseSerialGC", "-J-XX:TieredStopAtLevel=1", "-encoding", "UTF-8", f"{name}.java"], wd, _timeout() * 3, jvm=True)
         if compiled.get("started") and compiled.get("code") not in (0, None) and not compiled.get("timed_out"):
-            first = (compiled["stderr"].strip().splitlines() or [f"javac stopped with exit code {compiled.get('code')} and printed nothing (the server probably ran out of memory)"])[0]
+            first = ((compiled["stderr"].strip() or compiled.get("stdout", "").strip()).splitlines() or [f"javac stopped with exit code {compiled.get('code')} and printed nothing (the server probably ran out of memory)"])[0]
             if expected_error and expected_error.lower() in compiled["stderr"].lower():
                 return _result("java", "passed", reason=f"It failed to compile with {expected_error}, as the card intends.",
                                stderr=compiled["stderr"], exit_code=compiled["code"], seconds=compiled["seconds"], runner="javac", expected_error=expected_error)
-            return _result("java", "failed", reason=first[:240], stderr=compiled["stderr"], exit_code=compiled["code"],
+            return _result("java", "failed", reason=first[:240], stderr=compiled["stderr"] or compiled.get("stdout", ""), exit_code=compiled["code"],
                            seconds=compiled["seconds"], runner="javac", expected_error=expected_error)
-        run = _exec(["java", "-Xmx128m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", wd, name], wd, _timeout() * 3)
+        run = _exec(["java", "-Xmx128m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", wd, name], wd, _timeout() * 3, jvm=True)
     return _judge("java", run, expected_error, runtime_version("java") or "java")
 
 
