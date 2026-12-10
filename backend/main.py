@@ -6718,7 +6718,9 @@ def add_card_visual(script_id: int, card_index: int, payload: CardVisualAddReque
     prompt = (payload.prompt or "").strip()[:400] or (
         f"Draw the {'diagram' if want == 'diagram' else want} that this part of the card introduces, with exactly the names, values and arrows it gives (no other boxes): {passage}" if passage
         else f"Show the main idea of \"{card.title}\" as a simple {'diagram' if want == 'diagram' else want}.")
-    spec = {"visual_id": vid, "parent_card_id": pc.get("card_id"), "kind": want, "title": ((payload.prompt or "").strip()[:70] or f"{str(card.title).split(':')[0].strip()}: the picture"), "prompt": prompt, "elements": [],
+    if not (payload.prompt or "").strip() and (card.code_snippet or "").strip():
+        prompt += f"\nThe card's own code is below. Every box, name and value in the picture must be one that this code defines; do not add any that it does not.\n{card.code_snippet.strip()[:700]}"
+    spec = {"visual_id": vid, "parent_card_id": pc.get("card_id"), "kind": want, "title": ((payload.prompt or "").strip()[:70] or f"{str(card.title).split(':')[0].strip()}: the picture"), "prompt": prompt[:1200], "elements": [],
             "serves_agenda_items": list(pc.get("agenda_items") or []), "serves_outcomes": list(pc.get("outcomes") or []), "status": "planned"}
     outline.setdefault("visual_cards", []).append(spec)
     pc["visuals_planned"] = list(pc.get("visuals_planned") or []) + [vid]

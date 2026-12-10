@@ -467,12 +467,9 @@ def _run_javascript(code: str, expected_error: Optional[str]) -> Dict[str, Any]:
 
 
 def _java_available() -> bool:
-    if not (shutil.which("java") and shutil.which("javac")):
-        return False
-    try:
-        return subprocess.run(["java", "-version"], capture_output=True, timeout=10).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    """Java is there when a JDK's programs are on the path. Starting a JVM just to ask is not done: on a small server that start can fail for lack of memory,
+    and the answer would then wrongly be "not installed". A real failure to start shows its own message when the code is run."""
+    return bool(shutil.which("java") and shutil.which("javac"))
 
 
 def _run_java(code: str, expected_error: Optional[str]) -> Dict[str, Any]:

@@ -47,11 +47,22 @@ POINTS_AT_VISUAL = re.compile(r"\b(?:(?:the|this|that|following|above|below)\s+(
                               r"|(?:as|in|with)\s+an?\s+" + _DRAWN_NOUN + r"\b|(?:notice|follow|watch|look\s+at)\s+the\s+(?:arrows?|boxes))", re.I)
 
 
+def _is_heading(paragraph: str) -> bool:
+    """A short line with no sentence in it: a section heading."""
+    p = paragraph.strip()
+    return "\n" not in p and len(p.split()) <= 12 and not re.search(r"[.!?:]\s*$|[.!?]\s+\S", p)
+
+
 def _pointer_paragraph(paragraphs):
     """The index of the first paragraph whose words introduce a diagram ("here is the same sketch as a diagram"), else None. Code, quiz and other markers are never it."""
     for i, p in enumerate(paragraphs):
+        lines = p.split("\n")
+        if len(lines) > 1 and _is_heading(lines[0]):
+            p = "\n".join(lines[1:])                              # a heading line stuck to its paragraph
         if re.match(r"\s*\[\[", p):
             continue
+        if _is_heading(p):
+            continue                                              # "The picture of the design" names the section; the diagram goes after the sentence that introduces it
         if POINTS_AT_VISUAL.search(p):
             return i
     return None
