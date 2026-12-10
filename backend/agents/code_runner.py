@@ -484,15 +484,15 @@ def _run_java(code: str, expected_error: Optional[str]) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="run_") as wd:
         with open(os.path.join(wd, f"{name}.java"), "w", encoding="utf-8") as f:
             f.write(source)
-        compiled = _exec(["javac", "-encoding", "UTF-8", f"{name}.java"], wd, _timeout() * 3)
+        compiled = _exec(["javac", "-J-Xmx160m", "-J-XX:+UseSerialGC", "-J-XX:TieredStopAtLevel=1", "-encoding", "UTF-8", f"{name}.java"], wd, _timeout() * 3)
         if compiled.get("started") and compiled.get("code") not in (0, None) and not compiled.get("timed_out"):
-            first = (compiled["stderr"].strip().splitlines() or ["compile error"])[0]
+            first = (compiled["stderr"].strip().splitlines() or [f"javac stopped with exit code {compiled.get('code')} and printed nothing (the server probably ran out of memory)"])[0]
             if expected_error and expected_error.lower() in compiled["stderr"].lower():
                 return _result("java", "passed", reason=f"It failed to compile with {expected_error}, as the card intends.",
                                stderr=compiled["stderr"], exit_code=compiled["code"], seconds=compiled["seconds"], runner="javac", expected_error=expected_error)
             return _result("java", "failed", reason=first[:240], stderr=compiled["stderr"], exit_code=compiled["code"],
                            seconds=compiled["seconds"], runner="javac", expected_error=expected_error)
-        run = _exec(["java", "-Xmx256m", "-cp", wd, name], wd, _timeout() * 3)
+        run = _exec(["java", "-Xmx128m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-cp", wd, name], wd, _timeout() * 3)
     return _judge("java", run, expected_error, runtime_version("java") or "java")
 
 
