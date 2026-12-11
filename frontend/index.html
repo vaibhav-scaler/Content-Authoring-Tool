@@ -8,13 +8,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&family=Fira+Code:wght@400;500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap"
     rel="stylesheet">
   <!-- Mermaid.js for Client-Side Diagram Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=45.6">
+  <link rel="stylesheet" href="styles.css?v=51.29">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -67,6 +67,10 @@
   <div id="universalLoader" class="loader-overlay hidden">
     <div class="loader-spinner"></div>
     <div id="loaderMessage" class="loader-text">AI Agents Collaborating...</div>
+    <div id="loaderProgress" class="loader-progress hidden" aria-live="polite">
+      <div class="loader-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="loaderBarFill"></span></div>
+      <div class="loader-meta"><span id="loaderStage"></span><span id="loaderTimer">0:00</span></div>
+    </div>
   </div>
 
   <!-- Top Navigation Bar (Production Ready) -->
@@ -88,11 +92,39 @@
 
     <div class="header-right">
       <span id="scriptTimer" class="hdr-clock hidden" title=""><span id="scriptTimerText"></span></span>
-      <button id="apiUsageBtn" class="btn btn-secondary hdr-btn" onclick="openApiUsageModal()" title="View AI API usage and cost">
+      <div class="hdr-notif-wrap">
+        <button id="notifBtn" class="btn btn-secondary hdr-btn hdr-bell hidden" type="button" onclick="toggleNotifications(event)" aria-haspopup="dialog" aria-controls="notifPanel" aria-expanded="false" aria-label="Notifications" title="Notifications">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9Z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+          <span id="notifCount" class="hdr-count hidden" aria-live="polite">0</span>
+        </button>
+        <div id="notifPanel" class="notif-panel hidden" role="dialog" aria-label="Notifications"></div>
+      </div>
+      <button id="apiUsageBtn" class="btn btn-secondary hdr-btn hidden" onclick="openApiUsageModal()" title="View AI API usage and cost">
         <span>API usage</span><span id="apiUsageBadge" class="hdr-badge">$0.00</span>
       </button>
-      <button id="signOutBtn" class="btn btn-secondary hdr-btn hidden" onclick="signOutCurrentUser()" title="Sign out">Sign out</button>
-      <button id="themeToggleBtn" class="btn btn-secondary hdr-btn theme-toggle-btn" title="Switch theme">Dark</button>
+      <div id="hdrAccount" class="hdr-account hidden">
+        <button id="acctBtn" class="hdr-acct-btn" type="button" onclick="toggleAccountMenu(event)" aria-haspopup="true" aria-expanded="false" aria-label="Account menu">
+          <span id="hdrAvatar" class="hdr-avatar" aria-hidden="true"></span>
+          <span class="hdr-who"><strong id="hdrName"></strong><small id="hdrRole"></small></span>
+          <svg class="hdr-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="acctMenu" class="acct-menu hidden" role="menu">
+          <div class="acct-top">
+            <span id="acctAvatar" class="hdr-avatar acct-avatar" aria-hidden="true"></span>
+            <span class="acct-id"><strong id="acctName"></strong><small id="acctEmail"></small><em id="acctRole"></em></span>
+          </div>
+          <a id="helpLink" class="acct-item" role="menuitem" href="/help.html" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg><span>Help guide</span>
+          </a>
+          <button id="restartTourBtn" class="acct-item hidden" type="button" role="menuitem" onclick="restartTour()">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg><span>Restart the tour</span>
+          </button>
+          <button id="themeToggleBtn" class="acct-item" type="button" role="menuitem" title="Switch theme"></button>
+          <button id="signOutBtn" class="acct-item acct-out hidden" type="button" role="menuitem" onclick="signOutCurrentUser()">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Sign out</span>
+          </button>
+        </div>
+      </div>
       <button id="moGtgBtn" class="btn btn-success hidden">Official MO GTG Sign-Off</button>
     </div>
   </header>
@@ -112,18 +144,28 @@
             <div id="hpGoogleError" class="hp-error hidden" role="alert"></div>
           </div>
 
+          <div id="hpExpired" class="hp-expired hidden" role="alert" tabindex="-1">
+            <strong>You were signed out</strong>
+            <span>Your session ended, so we signed you out to keep your account safe. Sign in again and you will come back to the page you were on.</span>
+          </div>
+          <h1 class="hp-heading">Sign in</h1>
+          <p class="hp-sub">Enter your Scaler email to continue.</p>
           <form id="scalerCompanyLoginForm" onsubmit="event.preventDefault(); submitScalerCompanyLogin();" novalidate>
-            <label for="companyMailInput" class="hp-sr">Scaler email</label>
+            <label for="companyMailInput" class="hp-label">Work email</label>
             <div class="hp-field">
               <svg class="hp-field-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>
               <input type="email" id="companyMailInput" class="hp-input" placeholder="name@scaler.com"
                 autocomplete="email" autofocus aria-describedby="companyMailError"
-                oninput="document.getElementById('companyMailError').classList.add('hidden')">
+                oninput="document.getElementById('companyMailError').classList.add('hidden'); this.removeAttribute('aria-invalid')">
             </div>
-            <div id="companyMailError" class="hp-error hidden" role="alert">Enter your Scaler email address.</div>
+            <div id="companyMailError" class="hp-alert hidden" role="alert">
+              <div class="hp-alert-body"><span id="companyMailErrorText">Enter your Scaler email address.</span>
+                <button type="button" id="companyMailRetry" class="hp-alert-retry hidden" onclick="submitScalerCompanyLogin()">Try again</button></div>
+            </div>
 
             <button type="submit" id="companyMailSubmitBtn" class="hp-button">Continue</button>
           </form>
+          <p class="hp-plain">No access yet? Sign in and request it.<br>Trouble signing in? <a href="https://scalerinternal.slack.com/team/U0C3BAQ691V" target="_blank" rel="noopener noreferrer">Contact admin</a></p>
           </div>
           <div id="hpAccessState" class="hidden">
             <div id="hpRoleStep" class="hidden">
@@ -158,6 +200,9 @@
               <button type="button" class="hp-button" onclick="askAccessAgain()">Ask again</button>
               <button type="button" class="hp-button hp-button-quiet" onclick="leaveAccessState()">Sign out</button>
             </div>
+
+
+            <p class="hp-plain">Need help with access? <a href="https://scalerinternal.slack.com/team/U0C3BAQ691V" target="_blank" rel="noopener noreferrer">Contact admin</a></p>
           </div>
           <div id="hpSignedInState" class="hidden">
             <h2>You are signed in</h2>
@@ -168,6 +213,7 @@
         </div>
       </section>
     </main>
+    <footer class="hp-foot"><div class="hp-foot-meta">&copy; Scaler &middot; Script Studio<span class="hp-status" id="hpStatus" data-state="checking" role="status"><i class="hp-dot" aria-hidden="true"></i><span id="hpStatusText">Checking</span></span></div></footer>
   </div>
 
   <!-- 1. SME / AUTHOR DASHBOARD (PRD ROLE 1) -->
@@ -178,10 +224,14 @@
       <div class="sme-landing-header">
         <h1 class="sme-landing-title">My Enrolled Programs</h1>
         <p class="sme-landing-subtitle">Choose a program to write and manage the scripts for its classes.</p>
+        <div class="sme-updated"><span id="smeUpdated" role="status"></span><button type="button" id="smeRefreshBtn" class="sme-refresh" onclick="refreshSmeDashboard()" aria-label="Refresh the dashboard"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg><span>Refresh</span></button></div>
       </div>
-      <div class="pm-stats" id="smeSummary"></div>
+      <div class="pm-stats" id="smeSummary" role="group" aria-label="Show scripts by status"><div class="sk-tile"><i></i><i></i></div><div class="sk-tile"><i></i><i></i></div><div class="sk-tile"><i></i><i></i></div><div class="sk-tile"><i></i><i></i></div><div class="sk-tile"><i></i><i></i></div><div class="sk-tile"><i></i><i></i></div></div>
+      <div id="smeResume"></div>
+      <div id="smeAttention" aria-live="polite"></div>
       <div id="smeEnrolledProgramsGrid" class="sme-programs-grid">
-        <div style="color: var(--text-secondary); padding: 20px;">Loading your enrolled programs...</div>
+        <div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div><div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div><div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span class="sr-only" role="status">Loading your enrolled programs</span>
       </div>
 
     </div>
@@ -193,16 +243,11 @@
         <div class="sme-nav-row">
           <button type="button" id="smeBackBtn" class="sme-back" onclick="smeGoBack()"><span aria-hidden="true">&larr;</span> <span id="smeBackLabel">Back</span></button>
           <nav class="sme-crumbs" aria-label="Breadcrumb">
-            <a href="javascript:void(0)" onclick="showSmeLandingView()">My Programs</a>
-            <span class="sme-crumb-sep">/</span>
-            <a href="javascript:void(0)" id="smeSelectedProgramBreadcrumb" onclick="switchSmeStudioView('scripts')"></a>
-            <span class="sme-crumb-sep">/</span>
-            <span id="smeCrumbPage" class="sme-crumb-page"></span>
+            <span id="smeSelectedProgramBreadcrumb" class="sme-crumb-program"></span>
           </nav>
           <div class="sme-tabs" role="tablist">
-            <button id="smeTabCreateBtn" class="sme-tab" role="tab" onclick="switchSmeStudioView('generator')">Create script</button>
             <button id="smeTabScriptsBtn" class="sme-tab" role="tab" onclick="switchSmeStudioView('scripts')">Scripts <span id="smeProgramScriptsNavBadge" class="subnav-badge">0</span></button>
-            <button id="smeTabCurriculumBtn" class="sme-tab" role="tab" onclick="switchSmeStudioView('curriculum')">Curriculum</button>
+            <button id="smeTabCurriculumBtn" class="sme-tab hidden" role="tab" onclick="switchSmeStudioView('curriculum')">Curriculum</button>
           </div>
         </div>
       </div>
@@ -284,10 +329,6 @@
       <!-- 1. FULL-SCREEN SCRIPT GENERATOR INPUTS VIEW -->
       <div id="smeInputsView" class="sme-fullscreen-inputs">
         <div id="smeInputsContainer" class="sme-input-card gen-card">
-          <div class="sme-card-header">
-            <h2 class="sme-card-title">Create a class script</h2>
-            <p class="sme-card-desc">Choose the class, say what it should cover, and set how the script is written. You review an outline before any script is generated.</p>
-          </div>
 
           <!-- A script's own inputs, opened from the progress bar: the same form, locked -->
           <div id="smeInputsViewNote" class="rev-banner hidden">
@@ -380,6 +421,7 @@
                 <option value="170">170 Minutes</option>
                 <option value="180">180 Minutes</option>
               </select>
+                <div id="durationCards" class="gen-hint hidden" aria-live="polite"></div>
                 <input type="hidden" id="customDurationInput" value="">
               </div>
               <div class="form-group">
@@ -394,10 +436,10 @@
                   <label for="mixSlider">Difficulty mix <span class="req">*</span></label>
                   <span id="mixVal" class="slider-val">Not set</span>
                 </div>
-                <div class="gen-hint">How much of the class is for beginners and how much is advanced. Drag the slider to set it.</div>
+                <div class="gen-hint">How much of the class is for beginners and how much is advanced. Drag the slider, or use the arrow keys after selecting it.</div>
                 <div id="mixBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
-                <input type="range" id="mixSlider" min="0" max="100" step="5" value="70" class="range-slider gen-unset" required>
-                <div class="gen-scale"><span>0% beginner</span><span>100% beginner</span></div>
+                <input type="range" id="mixSlider" min="0" max="100" step="5" value="30" class="range-slider gen-unset" required>
+                <div class="gen-scale"><span>Beginner</span><span>Advanced</span></div>
                 <div id="mixError" class="rev-error hidden">Set the difficulty mix: move the slider to choose how much of the class is beginner.</div>
               </div>
               <div class="form-group">
@@ -405,7 +447,8 @@
                   <label for="codeRatioSlider">Code share <span class="req">*</span></label>
                   <span id="codeRatioVal" class="slider-val">Not set</span>
                 </div>
-                <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams.</div>
+                <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams. Use the arrow keys after selecting the slider.</div>
+                <div class="gen-scale"><span>Theory</span><span>Code</span></div>
                 <div id="codeBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
                 <input type="range" id="codeRatioSlider" min="0" max="60" step="5" value="20" class="range-slider gen-unset" required>
                 <div id="codeError" class="rev-error hidden">Set the code share: move the slider to choose how many cards include code.</div>
@@ -417,28 +460,29 @@
             <div class="gen-sec-head"><span class="gen-n">4</span><div><h3>Language, quizzes and style</h3><p>Choices that every card of this script follows, so the outline and the cards do not guess.</p></div></div>
             <div class="ss-grid">
               <div class="form-group">
-                <label for="progLanguage">Programming language</label>
+                <label for="progLanguage">Programming language <span class="req">*</span></label>
                 <select id="progLanguage" class="form-control"><option value="">Choose a programming language</option></select>
               </div>
               <div class="form-group">
-                <label for="explainStyle">Explanation style</label>
+                <label for="explainStyle">Explanation style <span class="req">*</span></label>
                 <select id="explainStyle" class="form-control"><option value="">Choose an explanation style</option></select>
               </div>
               <div class="form-group">
-                <label>Quiz types to use</label>
+                <label>Quiz types to use <span class="req">*</span></label>
                 <div id="quizTypes" class="ss-checks"></div>
               </div>
               <div class="form-group">
-                <label>Quiz placement</label>
+                <label>Quiz placement <span class="req">*</span></label>
                 <div id="quizPlacement" class="ss-checks"></div>
-                <div class="gen-hint">Where each quiz sits next to the concept it tests. If you pick neither, the tool uses the class's usual order.</div>
+                <div class="gen-hint">Where each quiz sits next to the concept it tests.</div>
               </div>
               <div class="form-group ss-span">
-                <label for="runningExample">Running example</label>
+                <label for="runningExample">Running example <span class="req">*</span></label>
                 <input type="text" id="runningExample" class="form-control" maxlength="400" placeholder="For example: a UPI payment, an ATM receipt, a food-delivery order">
                 <div class="gen-hint">Used through the class where it helps explain an idea. It is not forced into a card that does not need an example.</div>
               </div>
             </div>
+            <div id="settingsError" class="rev-error hidden" role="alert"></div>
           </section>
 
           <section class="gen-sec gen-sec-wide">
@@ -460,26 +504,36 @@
       <!-- 2. FULL-SCREEN OUTLINE REVIEW GATE -->
       <div id="outlineGate" class="gate-container hidden"
         style="max-width: 1400px; margin: 24px auto 60px auto; padding: 0 20px;">
-        <div class="gate-header">
-          <div>
-            <h2 class="gate-title">Outline review</h2>
-          </div>
+        <div class="gate-header outline-head">
           <div class="gate-actions">
-            <button id="scriptSettingsBtn" class="btn btn-secondary" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
-            <button id="outlineAddCardBtn" class="btn btn-secondary" title="Add a card of your own before or after any card">Add extra card</button>
-            <button id="outlineRethinkBtn" class="btn btn-warning">Regenerate outline</button>
-            <button id="outlineGtgBtn" class="btn btn-success">Approve outline & write script</button>
+            <div class="outline-menu" id="outlineMenu">
+              <button type="button" class="btn btn-secondary outline-menu-toggle" aria-haspopup="menu" aria-expanded="false" onclick="toggleOutlineMenu(event)">More options</button>
+              <div class="outline-menu-panel hidden" role="menu">
+                <button id="scriptSettingsBtn" type="button" class="outline-menu-item" role="menuitem" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
+                <button id="outlineAddCardBtn" type="button" class="outline-menu-item" role="menuitem" title="Add a card of your own before or after any card">Add extra card</button>
+                <button id="outlineRethinkBtn" type="button" class="outline-menu-item outline-menu-warn" role="menuitem">Regenerate outline</button>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div id="outlineAiNotice" role="note" style="margin:8px 0;padding:8px 14px;border:1px solid #f59e0b;background:#fef3c7;color:#78350f;border-radius:10px;font-size:0.88rem;line-height:1.45;">
-          <strong>AI-generated draft.</strong> Read every card, edit, delete or add what needs it, then approve. The script is written from what you approve.
-          <label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-weight:600;cursor:pointer;">
-            <input type="checkbox" id="outlineReviewedBox"> I have read every card and checked the outline myself
-          </label>
+        <div id="outlineAiNotice" role="note" class="outline-notice">
+          <strong>AI-generated draft.</strong> Read every card, edit, delete or add what needs it. The script is written only from what you approve.
         </div>
 
+        <div id="outlineFilters" class="outline-filters" role="group" aria-label="Show card types">
+          <button type="button" class="ol-filter on" data-filter="all" aria-pressed="true">All <b>0</b></button>
+          <button type="button" class="ol-filter" data-filter="teach" aria-pressed="false"><i class="type-dot type-dot-teach" aria-hidden="true"></i>Teaching <b>0</b></button>
+          <button type="button" class="ol-filter" data-filter="quiz" aria-pressed="false"><i class="type-dot type-dot-quiz" aria-hidden="true"></i>Quizzes <b>0</b></button>
+          <button type="button" class="ol-filter" data-filter="open" aria-pressed="false"><i class="type-dot type-dot-open" aria-hidden="true"></i>Opening and closing <b>0</b></button>
+          <button type="button" class="ol-filter" data-filter="other" aria-pressed="false"><i class="type-dot type-dot-other" aria-hidden="true"></i>Other <b>0</b></button>
+        </div>
         <div id="outlineCardsList" class="outline-deck-grid"></div>
+
+        <div id="outlineApproveBar" class="outline-approve-bar">
+          <label class="outline-tick"><input type="checkbox" id="outlineReviewedBox"> I have read every card and checked the outline myself</label>
+          <button id="outlineGtgBtn" type="button" class="btn btn-success outline-approve-btn">Approve outline &amp; write script</button>
+        </div>
       </div>
 
       <!-- Live Script Studio & Teleprompter Delivery View -->
@@ -561,7 +615,7 @@
 
         <!-- Multi-Agent Review Scorecard (Hidden by default, available if audited) -->
         <div id="reviewScorecard" class="scorecard-container hidden">
-          <h3 class="scorecard-title">Multi-Agent Review Lenses (Gemini Flash + Moderator Auto-Repair)</h3>
+          <h3 class="scorecard-title">Multi-Agent Review Lenses</h3>
           <div id="reviewCardsGrid" class="review-grid"></div>
         </div>
 
@@ -1114,7 +1168,7 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="chatCardIndex">
-        <p class="section-desc">Ask Claude Sonnet to refine this card, its code included (e.g. "Simplify for non-CS learners", "Change the code to also count the rows", "Fix the error in the code", "Add a
+        <p class="section-desc">Ask Lumen to refine this card, its code included (e.g. "Simplify for non-CS learners", "Change the code to also count the rows", "Fix the error in the code", "Add a
           failure mode for memory limit", "Make analogy sharper").</p>
         <div class="form-group" style="margin-top: 12px;">
           <textarea id="chatPromptInput" class="form-control" rows="3"
@@ -1831,7 +1885,7 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=73.57"></script>
+  <script src="app.js?v=74.23"></script>
 </body>
 
 </html>

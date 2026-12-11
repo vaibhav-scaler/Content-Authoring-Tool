@@ -230,8 +230,12 @@ function initTheme() {
   applyTheme(savedTheme);
 }
 
-function setThemeButton(btn, theme) {                                       // the button names the theme you would switch to
-  btn.textContent = theme === "dark" ? "Light" : "Dark";
+const THEME_ICONS = {
+  moon: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>'
+};
+function setThemeButton(btn, theme) {                                       // an icon of the theme you would switch to: a moon in the light theme, a sun in the dark one
+  btn.innerHTML = (theme === "dark" ? THEME_ICONS.sun : THEME_ICONS.moon) + `<span>${theme === "dark" ? "Light theme" : "Dark theme"}</span>`;
   btn.title = theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme";
   btn.setAttribute("aria-label", btn.title);
 }
@@ -247,7 +251,7 @@ function applyTheme(theme) {
         startOnLoad: false,
         theme: "dark",
         securityLevel: "strict",
-        themeVariables: { fontSize: "18px" },
+        themeVariables: { fontSize: "18px", fontFamily: "'Plus Jakarta Sans', sans-serif" },
         flowchart: { useMaxWidth: true, nodeSpacing: 50, rankSpacing: 60, padding: 16 }
       });
     }
@@ -260,7 +264,7 @@ function applyTheme(theme) {
         startOnLoad: false,
         theme: "default",
         securityLevel: "strict",
-        themeVariables: { fontSize: "18px" },
+        themeVariables: { fontSize: "18px", fontFamily: "'Plus Jakarta Sans', sans-serif" },
         flowchart: { useMaxWidth: true, nodeSpacing: 50, rankSpacing: 60, padding: 16 }
       });
     }
@@ -302,13 +306,14 @@ function setupEventListeners() {
 
   // Sliders: each has a two-colour bar that shows the split, so what is chosen is clear at a glance
   const splitControls = [
-    { slider: "mixSlider", val: "mixVal", bar: "mixBar", err: "mixError", a: "Beginner", b: "Advanced", short: (v) => `${v}% beginner` },
+    { slider: "mixSlider", val: "mixVal", bar: "mixBar", err: "mixError", a: "Beginner", b: "Advanced", flip: true, short: (v) => `${v}% beginner` },
     { slider: "codeRatioSlider", val: "codeRatioVal", bar: "codeBar", err: "codeError", a: "Code", b: "Theory", short: (v) => `${v}% of cards` },
   ];
   const refreshSplit = (c) => {
     const sl = document.getElementById(c.slider), bar = document.getElementById(c.bar), val = document.getElementById(c.val);
     if (!sl || !bar || !val) return;
-    const unset = sl.classList.contains("gen-unset"), v = parseInt(sl.value);
+    const unset = sl.classList.contains("gen-unset"), raw = parseInt(sl.value);
+    const v = c.flip ? 100 - raw : raw;                      // the difficulty slider is set from the Advanced end; the left segment is always the Beginner share
     bar.classList.toggle("unset", unset);
     const [ba, bb] = bar.children;
     ba.style.width = unset ? "100%" : v + "%"; bb.style.width = unset ? "0%" : (100 - v) + "%";
@@ -317,6 +322,7 @@ function setupEventListeners() {
     ba.textContent = unset ? "Not set yet" : say(c.a, v); bb.textContent = unset ? "" : say(c.b, 100 - v);
     ba.title = unset ? "" : `${c.a} ${v}%`; bb.title = unset ? "" : `${c.b} ${100 - v}%`;
     val.textContent = unset ? "Not set" : c.short(v);
+    sl.setAttribute("aria-valuetext", unset ? "Not set" : c.short(v));                // screen readers say the value, not just the number
   };
   window.refreshSplitBars = () => splitControls.forEach(refreshSplit);
   splitControls.forEach(c => {
@@ -479,6 +485,7 @@ function getInitials(name) {
 
 function renderUserProfileMenu(user) {
   if (!user) return;
+  updateHeaderAccount(user);
 
   const initials = getInitials(user.name);
   const roleLabel = getRoleLabel(user.role);
@@ -559,10 +566,11 @@ function signOutCurrentUser() {
   recordClientActivity("User Sign-Out", "Signed out");
   localStorage.removeItem("scaler_last_seen");
   localStorage.removeItem("scaler_active_user_id");
-  try { sessionStorage.removeItem("sme_generator_draft"); localStorage.removeItem("admin_dashboard_tab"); } catch (e) { /* nothing stored */ }
+  try { sessionStorage.removeItem("sme_generator_draft"); localStorage.removeItem("admin_dashboard_tab"); if (currentUser) sessionStorage.removeItem(`scaler_dash_tab_${currentUser.id}`); } catch (e) { /* nothing stored */ }
   if (authConfig.mode === "google") { fetch(`${API_BASE}/auth/logout`, { method: "POST" }).catch(() => {}); if (firebaseParts) firebaseParts.lib.signOut(firebaseParts.auth).catch(() => {}); }     // the signed cookie is cleared by the server
   accessUser = null;
   currentUser = null;
+  updateHeaderAccount(null);                                        // the name, bell and cost button go with the person
   currentScriptId = null;
   currentShareableUuid = null;
   currentSelectedProgramId = null;
@@ -642,22 +650,27 @@ async function submitScalerCompanyLogin() {
   const button = document.getElementById("companyMailSubmitBtn");
   if (!input) return;
   const email = input.value.trim().toLowerCase();
-  const fail = (msg) => {                                   // the message is shown under the field; no pop-up
-    if (errorBox) { errorBox.textContent = msg; errorBox.classList.remove("hidden"); }
-    input.setAttribute("aria-invalid", "true");
-    input.focus();
+  const textBox = document.getElementById("companyMailErrorText"), retry = document.getElementById("companyMailRetry");
+  const fail = (msg, canRetry) => {                         // the message is shown under the field; no pop-up. A server problem also offers "Try again"
+    if (textBox) textBox.textContent = msg;
+    if (retry) retry.classList.toggle("hidden", !canRetry);
+    if (errorBox) errorBox.classList.remove("hidden");
+    if (canRetry) { if (retry) retry.focus(); } else { input.setAttribute("aria-invalid", "true"); input.focus(); }
   };
   input.removeAttribute("aria-invalid");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fail("Enter your Scaler email address, for example name@scaler.com."); return; }
+  if (errorBox) errorBox.classList.add("hidden");
+  const domain = String((authConfig && authConfig.domain) || "scaler.com").toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fail(`Enter a valid email, like name@${domain}`); return; }
+  if (!email.endsWith("@" + domain)) { fail(`Only @${domain} emails can sign in`); return; }
 
-  if (button) { button.disabled = true; button.textContent = "Signing in..."; }
+  if (button) { button.disabled = true; button.textContent = "Signing in\u2026"; }
   try {
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email })
     });
-    if (!res.ok && res.status !== 404) throw new Error(`The server answered ${res.status}.`);
+    if (!res.ok && res.status !== 404) { const e = new Error("server"); e.status = res.status; throw e; }
     const targetUser = res.ok ? await res.json() : null;
     allUsers = targetUser ? [targetUser] : [];
 
@@ -666,6 +679,7 @@ async function submitScalerCompanyLogin() {
       showLoader("Opening your workspace...");
       localStorage.setItem("scaler_active_user_id", targetUser.id);
       currentUser = targetUser;
+      hideExpiredNote();
       const homeView = document.getElementById("homeDashboardView");
       if (homeView) { homeView.classList.add("hidden"); homeView.classList.remove("active"); }
       await switchActiveUser(targetUser.id, true);
@@ -677,7 +691,7 @@ async function submitScalerCompanyLogin() {
       fail(`We could not find an account for ${email}. Check the address, or ask your administrator to add it.`);
     }
   } catch (err) {
-    fail("We could not reach the server. Check your connection and try again.");
+    fail(err && err.status ? `The server had a problem (error ${err.status}). Nothing was lost. Please try again in a moment.` : "We could not reach the server. Check your internet connection, then try again.", true);
   } finally {
     hideLoader();
     if (button) { button.disabled = false; button.textContent = "Continue"; }
@@ -713,12 +727,17 @@ async function loadAuthConfig() {
 
 function endSession() {
   sessionEnding = true;
+  const where = location.hash;                                              // where they were, so signing in again brings them back
   currentUser = null; accessUser = null;
   try { localStorage.removeItem("scaler_active_user_id"); } catch (e) { /* nothing stored */ }
-  showNotice("Your session ended. Sign in again.");
+  if (where && where !== "#") pendingHash = where;
   showHomeDashboard();
+  const note = document.getElementById("hpExpired");
+  if (note) { note.classList.remove("hidden"); setTimeout(() => note.focus(), 50); }
   setTimeout(() => { sessionEnding = false; }, 1500);
 }
+
+function hideExpiredNote() { const n = document.getElementById("hpExpired"); if (n) n.classList.add("hidden"); }
 
 function showGoogleError(msg) {
   const box = document.getElementById("hpGoogleError");
@@ -798,6 +817,7 @@ async function openWorkspaceFor(user) {
   currentUser = user;
   try { localStorage.setItem("scaler_active_user_id", user.id); localStorage.setItem("scaler_last_seen", String(Date.now())); } catch (e) { /* storage may be off */ }
   try { const pr = await fetch(`${API_BASE}/programs`); if (pr.ok) allSystemPrograms = await pr.json(); } catch (e) { /* the screens load their own lists */ }
+  hideExpiredNote();
   const homeView = document.getElementById("homeDashboardView");
   if (homeView) { homeView.classList.add("hidden"); homeView.classList.remove("active"); }
   await switchActiveUser(user.id, true);
@@ -1055,7 +1075,7 @@ async function renderSmeProgramCards(user = null, silent = false) {
   }
 
   try {
-    if (!silent) grid.innerHTML = '<div style="color:var(--text-secondary); padding:20px;">Loading your enrolled programs...</div>';
+    if (!silent) grid.innerHTML = '<div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div><div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div><div class="sk-card" aria-hidden="true"><i></i><i></i><i></i></div><span class="sr-only" role="status">Loading your enrolled programs</span>';
 
     // Fetch programs and authored scripts scoped strictly to this SME
     const [progRes, scriptRes] = await Promise.all([
@@ -1090,28 +1110,34 @@ async function renderSmeProgramCards(user = null, silent = false) {
       review: list.filter(x => x.status === "SME Review" && !x.revision_note).length,
       revise: list.filter(x => x.status !== "GTG" && x.status !== "MO Approval" && x.revision_note).length,
     });
-    const mineAll = kinds(allScripts || []);
+    const me = targetUser;
+    const mine = (allScripts || []).filter(sc => sc.user_id ? sc.user_id === me.id : (sc.sme_name || "").trim().toLowerCase() === (me.name || "").trim().toLowerCase());
+    const mineAll = kinds(mine);
     const draftsAll = mineAll.total - mineAll.approved - mineAll.pending - mineAll.revise - mineAll.review;
-    const sumEl = document.getElementById("smeSummary");
-    if (sumEl) sumEl.innerHTML = [
-      [enrolledPrograms.length, "Enrolled programs", ""], [mineAll.total, "My scripts", ""], [draftsAll, "Drafts", ""],
-      [mineAll.pending, "Pending review", ""], [mineAll.revise, "Changes requested", mineAll.revise ? "pm-stat-warn" : ""], [mineAll.approved, "Approved", ""],
-    ].map(([n, label, cls]) => `<div><span class="${cls}">${n}</span><label>${label}</label></div>`).join("");
+    const prevFilter = smeDash ? smeDash.filter : undefined;                  // keep the tile the person had clicked across a refresh
+    smeDash = { me, mine, programs: enrolledPrograms, counts: { enrolled: enrolledPrograms.length, all: mineAll.total, draft: draftsAll, pending: mineAll.pending, revise: mineAll.revise, approved: mineAll.approved } };
+    const savedTab = sessionStorage.getItem(`scaler_dash_tab_${me.id}`);          // the tab you were on before a refresh
+    smeDash.filter = prevFilter !== undefined ? prevFilter : (savedTab === "programs" || SME_FILTERS[savedTab] ? savedTab : "programs");       // opens on the programs alone; a tile shows its scripts on top
+    renderSmeDashboardExtras();
 
     let cardsHtml = "";
-    enrolledPrograms.forEach(prog => {
+    const reviseIn = (prog) => kinds(mine.filter(sc => sc.program_id === prog.id)).revise;
+    const ordered = [...enrolledPrograms].sort((a, b) => reviseIn(b) - reviseIn(a));          // programs with changes waiting come first
+    ordered.forEach(prog => {
       const k = kinds((allScripts || []).filter(sc => sc.program_id === prog.id));
+      const waiting = reviseIn(prog);
       const drafts = k.total - k.approved - k.pending - k.revise - k.review;
       const pct = k.total ? Math.round(k.approved * 100 / k.total) : 0;
       const chip = (n, label, cls = "") => n ? `<span class="spc-chip ${cls}"><b>${n}</b> ${label}</span>` : "";
       cardsHtml += `
         <div class="spc" role="button" tabindex="0" data-name="${escapeHtml(prog.name)}" onclick="selectSmeProgramCard(${prog.id}, this.dataset.name)" onkeydown="if(event.key==='Enter')this.click()">
           <div class="spc-head">
-            <h2 class="spc-name">${escapeHtml(prog.name)}</h2>
+            <h2 class="spc-name">${waiting ? `<span class="spc-flag" title="${waiting} ${waiting === 1 ? "script needs" : "scripts need"} your changes" aria-label="Changes waiting"></span>` : ""}<span>${escapeHtml(prog.name)}</span></h2>
             <span class="spc-go">Open &rarr;</span>
           </div>
+          ${prog.owners && prog.owners.length ? `<div class="spc-owner">Reviewed by ${escapeHtml(ownerNames(prog.owners))}</div>` : ""}
           ${k.total ? `
-            <div class="spc-bar" title="${k.approved} of ${k.total} scripts approved"><span style="width:${pct}%"></span></div>
+            <div class="spc-progress"><div class="spc-bar" title="${k.approved} of ${k.total} scripts approved"><span style="width:${pct}%"></span></div><span class="spc-pct">${pct}%</span></div>
             <div class="spc-line">${k.approved} of ${k.total} ${k.total === 1 ? "script" : "scripts"} approved</div>
             <div class="spc-chips">${chip(k.revise, "changes requested", "spc-warn")}${chip(k.review, "in SME review")}${chip(k.pending, "pending review")}${chip(drafts, drafts === 1 ? "draft" : "drafts")}</div>`
           : `<div class="spc-line">No scripts yet. Open the program to write your first one.</div>`}
@@ -1119,10 +1145,222 @@ async function renderSmeProgramCards(user = null, silent = false) {
     });
 
     grid.innerHTML = cardsHtml;
+    smeUpdatedAt = Date.now(); paintSmeUpdated();
   } catch (err) {
     grid.innerHTML = `<div style="color:var(--danger-color); padding:20px;">Error loading enrolled programs: ${err.message}</div>`;
   }
 }
+
+// ---- "Updated 3 min ago" and Refresh on the dashboard ----
+let smeUpdatedAt = 0, smeRefreshing = false;
+function paintSmeUpdated() {
+  const el = document.getElementById("smeUpdated");
+  if (!el || smeRefreshing) return;                                         // "Updating..." stays until the refresh is done
+  if (!smeUpdatedAt) { el.textContent = ""; return; }
+  const mins = Math.floor((Date.now() - smeUpdatedAt) / 60000);
+  el.textContent = mins < 1 ? "Updated just now" : mins === 1 ? "Updated 1 min ago" : mins < 60 ? `Updated ${mins} min ago` : `Updated at ${new Date(smeUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  el.classList.toggle("stale", mins >= 10);
+}
+window.refreshSmeDashboard = async function () {
+  if (smeRefreshing || !currentUser || currentUser.role !== "sme") return;
+  smeRefreshing = true;
+  const btn = document.getElementById("smeRefreshBtn"); if (btn) { btn.disabled = true; btn.classList.add("busy"); }
+  const label = document.getElementById("smeUpdated"); if (label) label.textContent = "Updating\u2026";
+  const started = Date.now();
+  try { await Promise.all([renderSmeProgramCards(currentUser, true), loadNotifications(), new Promise(r => setTimeout(r, 600))]); }       // never faster than 0.6 s, so the change can be seen
+  finally { smeRefreshing = false; if (btn) { btn.disabled = false; btn.classList.remove("busy"); } paintSmeUpdated(); }
+};
+setInterval(() => {
+  paintSmeUpdated();
+  const landing = document.getElementById("smeProgramsLandingView");
+  if (!document.hidden && landing && landing.offsetParent !== null && smeUpdatedAt && Date.now() - smeUpdatedAt > 5 * 60000) refreshSmeDashboard();       // the numbers are never more than five minutes old while the page is in view
+}, 30000);
+document.addEventListener("visibilitychange", () => {
+  const landing = document.getElementById("smeProgramsLandingView");
+  if (!document.hidden && landing && landing.offsetParent !== null && smeUpdatedAt && Date.now() - smeUpdatedAt > 2 * 60000) refreshSmeDashboard();       // back on the tab after a while
+});
+
+// ---- Export the list on screen to CSV ----
+function csvCell(v) {
+  let t = v == null ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;                                   // a spreadsheet would run this as a formula
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+window.exportSmeCsv = function () {
+  if (!smeDash || !smeDash.shown) return;
+  const owners = new Map((smeDash.programs || []).map(pr => [pr.id, (pr.owners || []).join("; ")]));
+  const when = (iso) => iso ? new Date(/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + "Z").toISOString().replace("T", " ").slice(0, 16) : "";
+  const head = ["Class", "Module", "Track", "Program", "Status", "Cards written", "Cards planned", "Reviewers", "Last edited (UTC)", "Approved by", "Approved on (UTC)", "Changes requested by", "Change note"];
+  const rows = smeDash.shown.map(sc => [sc.class_title, sc.module_name, sc.track_name, sc.program_name, smeStatusLabel(sc), sc.cards_count || 0, sc.cards_planned == null ? "" : sc.cards_planned,
+    owners.get(sc.program_id) || (sc.owners || []).join("; "), when(sc.last_activity_at), sc.approved_by_name || "", when(sc.approved_at), sc.revision_by || "", sc.revision_note ? String(sc.revision_note).split(/\s+/).join(" ") : ""]);
+  const csv = "\ufeff" + [head, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n");            // the mark at the start makes Excel read the accents right
+  const name = `my-scripts-${(smeDash.filter || "all").replace(/[^a-z]/g, "")}-${new Date().toISOString().slice(0, 10)}.csv`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  recordClientActivity("List Exported", `Exported ${rows.length} scripts to CSV (${(SME_FILTERS[smeDash.filter] || {}).title || "list"})`);
+};
+
+// ---- Author dashboard extras: stat tiles you can click, a list of scripts that need you, where you left off, and recent activity ----
+let smeDash = null;
+const SME_EMPTY = {
+  revise: "No scripts are waiting for changes. Nice.",
+  pending: "Nothing is waiting for the Module Owner right now.",
+  draft: "No drafts in progress. Start one from a program.",
+  approved: "No approved scripts yet. They show here once a Module Owner approves one.",
+  all: "You have not written any scripts yet. Open a program to start your first one.",
+};
+const SME_FILTERS = {
+  revise:   { title: "Changes requested", test: sc => sc.status !== "GTG" && sc.status !== "MO Approval" && !!sc.revision_note },
+  pending:  { title: "Pending review",    test: sc => sc.status === "MO Approval" },
+  draft:    { title: "Drafts",            test: sc => sc.status !== "GTG" && sc.status !== "MO Approval" && !sc.revision_note && sc.status !== "SME Review" },
+  approved: { title: "Approved",          test: sc => sc.status === "GTG" },
+  all:      { title: "My scripts",        test: () => true },
+};
+function smeStatusLabel(sc) {
+  if (sc.status === "GTG") return "Approved";
+  if (sc.status === "MO Approval") return "Pending review";
+  if (sc.revision_note) return "Changes requested";
+  if (sc.status === "SME Review") return "In SME review";
+  return "Draft";
+}
+// "Rohan Gupta", "Rohan Gupta and Suresh Patil", "Rohan Gupta, Suresh Patil and 2 others"
+function ownerNames(list) {
+  if (list.length <= 2) return list.join(" and ");
+  return `${list.slice(0, 2).join(", ")} and ${list.length - 2} ${list.length - 2 === 1 ? "other" : "others"}`;
+}
+// Where a script stands, in the author's terms: what is done and what comes next
+function smeNextStep(sc) {
+  const planned = sc.cards_planned, written = sc.cards_count || 0;
+  if (sc.status === "GTG") return "Approved";
+  if (sc.status === "MO Approval") return "Waiting for the Module Owner";
+  if (sc.revision_note) return "Changes requested: open it to see what to fix";
+  if (planned == null && !written) return "Outline not started";
+  if (!sc.outline_approved && !written) return "Outline ready for your review";
+  if (planned && written < planned) return `Outline approved, ${written} of ${planned} cards written`;
+  return `All ${written} cards written, review and submit`;
+}
+function dashAgo(iso) { return iso ? notifTimeAgo(iso.endsWith("Z") || /[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z") : ""; }
+function smeScriptRow(sc, withNote) {
+  const note = withNote && sc.revision_note ? String(sc.revision_note).split(/\s+/).join(" ") : "";
+  const short = note.length > 160 ? note.slice(0, 160) + "\u2026" : note;
+  return `<li class="att-row">
+    <div class="att-main">
+      <div class="att-title">${escapeHtml(sc.class_title)} <span class="att-where">${escapeHtml(sc.program_name)}</span></div>
+      <div class="att-meta"><span class="att-state att-${smeStatusLabel(sc) === "Changes requested" ? "revise" : "plain"}">${escapeHtml(smeStatusLabel(sc))}</span>${sc.last_activity_at ? ` \u00b7 edited ${escapeHtml(dashAgo(sc.last_activity_at))}` : ""}</div>
+      ${short ? `<div class="att-note">${sc.revision_by ? `<b>${escapeHtml(sc.revision_by)}:</b> ` : ""}${escapeHtml(short)}</div>` : ""}
+    </div>
+    <button type="button" class="att-open" onclick="openDashboardScript(${sc.id})">Open</button>
+  </li>`;
+}
+window.openDashboardScript = async function (id) {
+  try { await loadExistingScriptIntoStudio(id); } catch (e) { console.error("Could not open the script:", e); }
+};
+window.setSmeFilter = function (key) {
+  if (!smeDash) return;
+  smeDash.filter = key;
+  try { sessionStorage.setItem(`scaler_dash_tab_${smeDash.me.id}`, key); } catch (e) { /* private mode: it just starts on the programs */ }
+  // a tile stays selected when clicked again; "Enrolled programs" (or Close) goes back to the programs alone
+  renderSmeDashboardExtras();
+  const t = document.querySelector(`#smeSummary [data-key="${key}"]`); if (t) t.focus();       // the tiles are rebuilt, so keep the keyboard where it was
+};
+window.setSmeView = function (what, value) {
+  if (!smeDash) return;
+  smeDash[what] = value;
+  renderSmeDashboardExtras();
+  const el = document.getElementById(what === "prog" ? "attProg" : "attSort"); if (el) el.focus();       // the list is rebuilt, so put the keyboard back on the control
+};
+function renderSmeDashboardExtras() {
+  if (!smeDash) return;
+  const { mine, counts } = smeDash;
+  const tile = (key, n, label, warn) => {
+    const on = smeDash.filter === key;
+    return `<button type="button" class="pm-stat-tile${on ? " on" : ""}" data-key="${key}" aria-label="${label}: ${n}" aria-pressed="${on}" onclick="setSmeFilter('${key}')"><span class="${warn && n ? "pm-stat-warn" : ""}">${n}</span><label>${label}</label></button>`;
+  };
+  const sumEl = document.getElementById("smeSummary");
+  if (sumEl) sumEl.innerHTML = tile("programs", counts.enrolled, "Enrolled programs")
+    + tile("all", counts.all, "My scripts") + tile("draft", counts.draft, "Drafts") + tile("pending", counts.pending, "Pending review")
+    + tile("revise", counts.revise, "Changes requested", true) + tile("approved", counts.approved, "Approved");
+
+  const gridEl = document.getElementById("smeEnrolledProgramsGrid");
+  if (gridEl) gridEl.classList.toggle("hidden", smeDash.filter !== "programs");       // the program cards belong to the "Enrolled programs" tab only
+  // Where you left off: the most recently edited script that is still yours to work on
+  const resumeEl = document.getElementById("smeResume");
+  if (resumeEl) {
+    const open = mine.filter(sc => sc.status !== "GTG" && sc.last_activity_at).sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at))[0];
+    resumeEl.innerHTML = (open && smeDash.filter === "programs") ? `<div class="resume-card">
+        <div><div class="resume-k">Continue where you left off</div>
+        <div class="resume-t">${escapeHtml(open.class_title)} <span class="att-where">${escapeHtml(open.program_name)}</span></div>
+        <div class="resume-step">${escapeHtml(smeNextStep(open))}</div>
+        <div class="att-meta">${escapeHtml(smeStatusLabel(open))} \u00b7 edited ${escapeHtml(dashAgo(open.last_activity_at))}</div></div>
+        <button type="button" class="att-open att-open-main" onclick="openDashboardScript(${open.id})">Continue</button>
+      </div>` : "";
+  }
+
+  // The list: scripts that need you (changes requested) unless a tile was clicked
+  const attEl = document.getElementById("smeAttention");
+  if (attEl) {
+    const key = smeDash.filter;
+    const def = SME_FILTERS[key];
+    smeDash.firstId = null; smeDash.shown = null;
+    if (!def) { attEl.innerHTML = ""; }
+    else {
+      const programs = [...new Set(mine.map(sc => sc.program_name))].sort();
+      if (smeDash.prog && !programs.includes(smeDash.prog)) smeDash.prog = "";
+      const by = smeDash.sort || "recent";
+      const when = (sc) => sc.last_activity_at || "";
+      const order = { recent: (a, b) => when(b).localeCompare(when(a)), oldest: (a, b) => when(a).localeCompare(when(b)),
+                      program: (a, b) => a.program_name.localeCompare(b.program_name) || when(b).localeCompare(when(a)), title: (a, b) => a.class_title.localeCompare(b.class_title) };
+      const rows = mine.filter(def.test).filter(sc => !smeDash.prog || sc.program_name === smeDash.prog).sort(order[by] || order.recent);
+      smeDash.firstId = rows.length ? rows[0].id : null;
+      smeDash.shown = rows;
+      const heading = key === "revise" ? "Needs your attention" : def.title;
+      attEl.innerHTML = `<section class="att-box" aria-label="${escapeHtml(heading)}">
+        <div class="att-head"><h2>${escapeHtml(heading)} <span class="att-count">${rows.length}</span></h2>
+          <div class="att-tools">
+            ${programs.length > 1 ? `<label class="att-pick"><span>Program</span><select id="attProg" onchange="setSmeView('prog', this.value)"><option value="">All programs</option>${programs.map(n => `<option value="${escapeHtml(n)}"${smeDash.prog === n ? " selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></label>` : ""}
+            <label class="att-pick"><span>Sort by</span><select id="attSort" onchange="setSmeView('sort', this.value)">${[["recent", "Recently edited"], ["oldest", "Oldest first"], ["program", "Program"], ["title", "Class name"]].map(([v, t]) => `<option value="${v}"${by === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+            <button type="button" class="att-clear att-export" onclick="exportSmeCsv()" title="Download the scripts shown here as a spreadsheet"${rows.length ? "" : " disabled"}>Export CSV</button>
+            <button type="button" class="att-clear" onclick="setSmeFilter('programs')">Close</button>
+          </div></div>
+        ${rows.length ? `<ul class="att-list">${rows.map(sc => smeScriptRow(sc, key === "revise")).join("")}</ul>` : `<div class="att-empty">${escapeHtml(smeDash.prog ? `Nothing here for ${smeDash.prog}.` : (SME_EMPTY[key] || "Nothing here."))}</div>`}
+      </section>`;
+    }
+  }
+}
+// Keyboard on the dashboard: left and right move across the stat tiles, down goes into what is below them (the Continue button, the list or the program cards),
+// up comes back. Enter selects a tile; Enter again on the selected tile opens the first script of its list.
+document.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const landing = document.getElementById("smeProgramsLandingView");
+  if (!landing || landing.offsetParent === null || !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(e.key)) return;
+  if (e.target.closest && e.target.closest("select, input, textarea, [contenteditable]")) return;       // those use the arrow keys themselves
+  const tiles = [...landing.querySelectorAll("#smeSummary .pm-stat-tile")];
+  const items = [...landing.querySelectorAll("#smeResume .att-open, #smeAttention .att-open, #smeEnrolledProgramsGrid .spc")].filter(el => el.offsetParent !== null);
+  const tile = e.target.closest && e.target.closest("#smeSummary .pm-stat-tile");
+  const item = e.target.closest && items.find(el => el === e.target || el.contains(e.target));
+  const activeTile = tiles.find(t => t.classList.contains("on")) || tiles[0];
+  let to = null;
+  if (tile) {
+    const i = tiles.indexOf(tile);
+    if (e.key === "ArrowRight") to = tiles[(i + 1) % tiles.length];
+    else if (e.key === "ArrowLeft") to = tiles[(i - 1 + tiles.length) % tiles.length];
+    else if (e.key === "Home") to = tiles[0];
+    else if (e.key === "End") to = tiles[tiles.length - 1];
+    else if (e.key === "ArrowDown") to = items[0];
+    else if (e.key === "Enter" && smeDash && tile.dataset.key === smeDash.filter && smeDash.firstId) { e.preventDefault(); openDashboardScript(smeDash.firstId); return; }
+  } else if (item) {
+    const i = items.indexOf(item), grid = item.classList.contains("spc");
+    if (e.key === "ArrowDown" || (grid && e.key === "ArrowRight")) to = items[Math.min(i + 1, items.length - 1)];
+    else if (e.key === "ArrowUp" || (grid && e.key === "ArrowLeft")) to = i === 0 ? activeTile : items[i - 1];
+    else if (e.key === "Home") to = items[0];
+    else if (e.key === "End") to = items[items.length - 1];
+  } else if (e.key === "ArrowDown" && (e.target === document.body || e.target === landing)) {
+    to = activeTile;                                                      // nothing is focused yet: start at the tiles
+  }
+  if (to) { e.preventDefault(); to.focus(); }
+});
 
 function showSmeLandingView() {
   if (!confirmLeaveGenerator()) return;
@@ -1236,15 +1474,19 @@ function smeSetStep(n, complete = false, note = null) {
     const k = Number(li.dataset.step);
     li.classList.toggle("done", k < n || (complete && k === n));
     li.classList.toggle("active", k === n && !complete);
+    li.classList.toggle("upcoming", k > n);                                         // not reached yet
+    if (k === n && !complete) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
     li.querySelector(".sme-step-dot").textContent = (k < n || (complete && k === n)) ? "\u2713" : String(k);
     if (k === 3) li.querySelector(".sme-step-label").textContent = note || "Script draft";
   });
-  document.getElementById("smeStepsFill").style.width = `${Math.round(((complete ? n : n - 1) / 6) * 100)}%`;
+  // the line joins the centre of the first step to the centre of the last, so it fills from one dot to the next
+  document.getElementById("smeStepsFill").style.width = `${Math.round(((complete ? 5 : n - 1) / 5) * 100)}%`;
   steps.setAttribute("aria-valuenow", String(n));
 }
 
 function smePushHistory(state, hash) {
-  if (smePopping || !currentUser || currentUser.role !== "sme") return;
+  // while the page is starting up, the screen it is about to restore is still the address: writing the dashboard's address now would send the next reload there
+  if (smePopping || routeBooting || !currentUser || currentUser.role !== "sme") return;
   const last = history.state;
   if (last && JSON.stringify(last) === JSON.stringify(state)) return;
   history.pushState(state, "", hash);
@@ -1343,14 +1585,14 @@ window.openClassInputsPanel = async function () {
     document.getElementById("learningOutcomesInput").value = d.learning_outcomes || "";
     const dur = document.getElementById("durationSelect"); dur.value = String(d.duration_minutes); dur.dispatchEvent(new Event("change"));
     const mix = document.getElementById("mixSlider"), code = document.getElementById("codeRatioSlider");
-    mix.value = d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
+    mix.value = 100 - d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
     code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
     document.getElementById("referenceUrls").value = d.reference_urls || "";
     document.getElementById("apiDocs").value = d.api_docs || "";
     await initScriptSettingsForm(); showScriptSettings(d.settings);
     document.querySelectorAll("#smeInputsContainer input, #smeInputsContainer select, #smeInputsContainer textarea").forEach(el => { el.disabled = true; });
     document.querySelector("#smeInputsContainer .gen-foot")?.classList.add("hidden");
-    document.querySelector("#smeInputsContainer .sme-card-title").textContent = "Class inputs";
+    const formTitle = document.querySelector("#smeInputsContainer .sme-card-title"); if (formTitle) formTitle.textContent = "Class inputs";     // the heading was removed from the form, so it may not be there
     const note = document.getElementById("smeInputsViewNote");
     if (note) {
       note.classList.remove("hidden");
@@ -1375,8 +1617,7 @@ function smeSyncNav(view) {
   document.getElementById("smeTabCreateBtn")?.classList.toggle("active", create);
   document.getElementById("smeTabScriptsBtn")?.classList.toggle("active", scripts);
   document.getElementById("smeTabCurriculumBtn")?.classList.toggle("active", view === "curriculum");
-  const page = document.getElementById("smeCrumbPage");
-  if (page) page.textContent = SME_PAGE_NAMES[view] || "";
+
   smeBackTarget = SME_BACK[view] || null;
   const backLabel = { landing: "My Programs", scripts: "Scripts", generator: "Class inputs" }[smeBackTarget];
   document.getElementById("smeBackLabel").textContent = backLabel || "Back";
@@ -1491,6 +1732,15 @@ document.addEventListener("webkitfullscreenchange", syncFullScreenButton);
 window.loadExistingScriptIntoStudio = async function (scriptId) {
   smeOpenedExisting = true;
   currentScriptId = scriptId;
+  // the script's own program: opening it from the dashboard or a notification does not pass one, so the address and breadcrumb would read "null"
+  try {
+    const r = await fetch(`${API_BASE}/scripts/${scriptId}?user_id=${currentUser.id}`);
+    if (r.ok) {
+      const d = await r.json();
+      if (d.program_id) currentSelectedProgramId = d.program_id;
+      const crumb = document.getElementById("smeSelectedProgramBreadcrumb"); if (crumb && d.program_name) crumb.textContent = d.program_name;
+    }
+  } catch (e) { /* keep the program already open */ }
   const landing = document.getElementById("smeProgramsLandingView");
   const studio = document.getElementById("smeAuthoringStudioLayout");
   const modal = document.getElementById("assignmentsModal");
@@ -1702,7 +1952,7 @@ function resetGeneratorForm() {
     sl.value = def; sl.classList.add("gen-unset");
     document.getElementById(valId).textContent = "Not set"; document.getElementById(errId)?.classList.add("hidden");
   };
-  set("mixSlider", "mixVal", "mixError", 70); set("codeRatioSlider", "codeRatioVal", "codeError", 20);
+  set("mixSlider", "mixVal", "mixError", 30); set("codeRatioSlider", "codeRatioVal", "codeError", 20);
   if (window.refreshSplitBars) window.refreshSplitBars();
 }
 
@@ -1834,7 +2084,7 @@ window.smeReviseScript = async function (id) {
     document.getElementById("learningOutcomesInput").value = d.learning_outcomes || document.getElementById("learningOutcomesInput").value;
     const dur = document.getElementById("durationSelect"); dur.value = String(d.duration_minutes); dur.dispatchEvent(new Event("change"));
     const mix = document.getElementById("mixSlider"), code = document.getElementById("codeRatioSlider");
-    mix.value = d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
+    mix.value = 100 - d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
     code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
     document.getElementById("referenceUrls").value = d.reference_urls || "";
     document.getElementById("apiDocs").value = d.api_docs || "";
@@ -2215,7 +2465,7 @@ async function onProgramChange(e) {
         const opt = document.createElement("option");
         opt.value = t.id;
         opt.dataset.name = t.name;
-        opt.textContent = enrolled.includes(t.id) && filteredTracks.length > 1 ? `${t.name}  (your track)` : t.name;
+        opt.textContent = t.name;                                              // just the name; the tracks you are enrolled in are listed first
         trackSel.appendChild(opt);
       });
 
@@ -2464,7 +2714,7 @@ async function onInitScript() {
   const rawAgendas = document.getElementById("classAgendasInput")?.value.trim() || "";
   const customAgendas = rawAgendas ? rawAgendas.split("\n").map(s => s.trim()).filter(Boolean) : null;
 
-  const mixBeg = parseInt(document.getElementById("mixSlider").value);
+  const mixBeg = 100 - parseInt(document.getElementById("mixSlider").value);     // the slider counts the Advanced share; the script stores the Beginner share
   const codeRatio = parseInt(document.getElementById("codeRatioSlider").value);
   const directives = document.getElementById("additionalDirectives")?.value || "";
   const apiDocs = document.getElementById("apiDocs")?.value || "";
@@ -2507,6 +2757,23 @@ async function onInitScript() {
   }
   const duration = parseInt(durSelElem.value, 10);
 
+  // the language, explanation style, quiz choices and running example are required: say which are missing, and go to the first one
+  {
+    const missing = [];
+    if (!document.getElementById("progLanguage")?.value) missing.push(["progLanguage", "programming language"]);
+    if (!document.getElementById("explainStyle")?.value) missing.push(["explainStyle", "explanation style"]);
+    if (!document.querySelector('input[name="quizType"]:checked')) missing.push(["quizTypes", "at least one quiz type"]);
+    if (!document.querySelector('input[name="quizPlacement"]:checked')) missing.push(["quizPlacement", "quiz placement"]);
+    if (!(document.getElementById("runningExample")?.value || "").trim()) missing.push(["runningExample", "running example"]);
+    if (missing.length) {
+      const box = document.getElementById("settingsError");
+      if (box) { box.textContent = `Please choose ${missing.map(m => m[1]).join(", ")} before generating the outline.`; box.classList.remove("hidden"); }
+      const first = document.getElementById(missing[0][0]) || document.querySelector(`input[name="${missing[0][0]}"]`) || document.querySelector(`#${missing[0][0]} input`);
+      first?.scrollIntoView({ block: "center", behavior: "smooth" }); first?.focus?.();
+      return;
+    }
+    document.getElementById("settingsError")?.classList.add("hidden");
+  }
   for (const [sliderId, errId] of [["mixSlider", "mixError"], ["codeRatioSlider", "codeError"]]) {       // both are choices the author must make
     const sl = document.getElementById(sliderId);
     if (sl?.classList.contains("gen-unset")) {
@@ -2560,10 +2827,16 @@ async function onInitScript() {
     updateScriptStatusBadge("Script WIP", "status-wip");
 
     const cardLo = Math.round(duration / 6.4), cardHi = Math.round(duration / 5);        // the same rule the server plans by: about one card for every 5 to 6.4 minutes
-    showLoader(duration >= 60 ? `Claude Sonnet is planning a ${cardLo}-${cardHi} card outline for ${duration} minutes...` : `Claude Sonnet is planning the outline for ${duration} minutes (about ${cardLo + 2}-${cardHi + 4} cards, with the fixed opening and closing cards)...`);
-    const outlineRes = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline`, {
-      method: "POST"
-    });
+    showLoader(duration >= 60 ? `Lumen is preparing a ${cardLo}-${cardHi} card outline for a ${duration}-minute class...` : `Lumen is preparing the outline for a ${duration}-minute class (about ${cardLo + 2}-${cardHi + 4} cards, including the opening and closing cards)...`);
+    const stopProgress = startOutlineProgress(duration);                       // a timed progress bar: the planning itself is not changed
+    let outlineRes;
+    try {
+      outlineRes = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline`, {
+        method: "POST"
+      });
+    } finally {
+      stopProgress(outlineRes ? outlineRes.ok : false);
+    }
     if (!outlineRes.ok) {
       let errDetail = "Outline generation failed";
       try { const e = await outlineRes.json(); errDetail = e.detail || errDetail; } catch {}
@@ -2599,6 +2872,14 @@ window.updatePlanLanguage = async function (cardIndex, btn) {
   }
 };
 
+// The four card groups shown as a coloured dot: teaching (blue), quiz (green), opening and closing (amber), everything else (grey)
+function cardTypeGroup(phase) {
+  const p = String(phase || "").toLowerCase();
+  if (["concept", "problem", "walkthrough"].includes(p)) return "teach";
+  if (p === "quiz") return "quiz";
+  if (["welcome", "agenda", "instructor_note", "instructor note", "recap"].includes(p)) return "open";
+  return "other";
+}
 function renderOutlineGate(outlineData) {
   outlineViewOnly = false;
   ["outlineRethinkBtn", "outlineGtgBtn", "outlineAiNotice"].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = ""; });
@@ -2619,8 +2900,21 @@ function renderOutlineGate(outlineData) {
   window.__outlineTimeCheck = outlineData.time_check || null;       // the Approve button asks first when the class is over or under its length
   document.getElementById("outlineTimeCheck")?.remove();
   { const box = document.getElementById("outlineReviewedBox"); if (box) { box.checked = outlineReviewedScript === currentScriptId; syncOutlineReviewGate(); } }
+  if (outlineData.time_check && outlineData.time_check.status === "ok" && outlineMinutesUndo) {         // balanced, and it can still be undone
+    const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.className = "time-fix";
+    box.innerHTML = `<div class="time-fix-text" role="status">The card minutes now add up to ${Math.round(outlineData.time_check.target)} min.</div>
+      <div class="time-fix-actions"><button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo the last balance</button></div>`;
+    const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(box, list);
+  }
   if (outlineData.time_check && outlineData.time_check.status !== "ok") {
-    const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.innerHTML = timeCheckHtml(outlineData.time_check);
+    const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.className = "time-fix";
+    const tc = outlineData.time_check, target = Math.round(tc.target), gap = Math.abs(tc.gap).toFixed(1).replace(/\.0$/, "");
+    const short = tc.status === "under";
+    box.innerHTML = `<div class="time-fix-text" role="status"><strong>${short ? "Under" : "Over"} the class length.</strong> The outline adds up to ${Number(tc.minutes).toFixed(1).replace(/\.0$/, "")} min, which is ${gap} min ${short ? "under" : "over"} your ${target}-minute class. Fix it in one click, or use Edit or Chat on a card.</div>
+      <div class="time-fix-actions">
+        <button type="button" class="time-fix-btn" onclick="balanceOutlineMinutes()">Balance to ${target} min</button>
+        ${outlineMinutesUndo ? `<button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo the last balance</button>` : ""}
+      </div>`;
     const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(box, list);
   }
   const countElem = document.getElementById("outlineCardCount");
@@ -2635,7 +2929,6 @@ function renderOutlineGate(outlineData) {
   let runningIndex = 1;
   (outlineData.sections || []).forEach(sec => (sec.cards || []).forEach(card => { cardIdByIndex[runningIndex++] = card.card_id; }));
   const KIND_LABEL = { diagram: "Diagram", animation: "Animation", image: "Image" };
-  const VISUAL_MAKER = { diagram: "made by Claude", image: "made by Gemini", animation: "made by Claude" };
 
   // The top of the outline shows only what the author must act on: the AI-draft notice (in the page), whether the agenda overlaps other classes of the module,
   // and a warning when the class is off its length or the class before it has no approved script.
@@ -2674,23 +2967,23 @@ function renderOutlineGate(outlineData) {
   // Render cards with Edit and Chat buttons on each card
   outlineData.cards.forEach((c) => {
     const mine = visualCards.filter(v => v.parent_card_id && v.parent_card_id === cardIdByIndex[c.card_index]);
-    const visTag = mine.length ? mine.map(v => `[${KIND_LABEL[v.kind] || "Visual"} ${escapeHtml(v.visual_id)}]`).join(" ")
-                 : c.visual_type === "mermaid" ? "[Diagram]"
-                 : c.visual_type === "image"   ? "[Image]"
-                 : c.visual_type === "animation" ? "[Animation]"
-                 : "[Card]";
+    const visTag = mine.length ? mine.map(v => `${KIND_LABEL[v.kind] || "Visual"} ${escapeHtml(v.visual_id)}`).join(", ")
+                 : c.visual_type === "mermaid" ? "Diagram"
+                 : c.visual_type === "image"   ? "Image"
+                 : c.visual_type === "animation" ? "Animation"
+                 : "";
     grid.innerHTML += `
-      <div class="outline-card" id="outlineCardNode_${c.card_index}">
+      <div class="outline-card" id="outlineCardNode_${c.card_index}" tabindex="0" data-type-group="${cardTypeGroup(c.pedagogical_phase)}" aria-label="Card ${c.card_index}: ${escapeHtml(c.title)}">
         <div class="outline-card-top">
           <span class="card-num-badge">Card ${c.card_index}</span>
-          <span class="card-time-badge">${c.duration_mins}m</span>
+          <span class="card-time-badge">${c.duration_mins} min</span>
         </div>
         <div class="outline-card-title">${escapeHtml(c.title)}</div>
         ${/^(welcome|instructor[_ ]note)$/i.test(String(c.pedagogical_phase || "")) ? "" : `<div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>`}
         ${c.description ? `<div class="outline-card-purpose" id="outlineCardPurpose_${c.card_index}"><span class="outline-card-purpose-label">What this card is for</span>${escapeHtml(c.description)}</div>` : ""}
         ${(outlineData.language_stale || {})[String(c.card_index)] ? (() => { const st = outlineData.language_stale[String(c.card_index)]; return `<div class="outline-lang-stale" id="outlineLangStale_${c.card_index}"><span>This card's code is ${escapeHtml(st.language)}, but ${escapeHtml(st.parts.map(x => x === "plan note" ? "its plan note" : "the prompt of " + x).join(" and "))} still ${st.parts.length > 1 ? "name" : "names"} another language.</span> <button type="button" class="btn btn-secondary" onclick="updatePlanLanguage(${c.card_index}, this)">Update for ${escapeHtml(st.language)}</button></div>`; })() : ""}
         <div class="outline-card-bottom">
-          <span class="phase-tag">${escapeHtml(c.pedagogical_phase)}</span>
+          <span class="phase-tag"><i class="type-dot type-dot-${cardTypeGroup(c.pedagogical_phase)}" aria-hidden="true"></i>${escapeHtml(c.pedagogical_phase)}</span>
           ${c.level ? `<span class="level-chip level-${escapeHtml(c.level)}" title="Planned from the beginner/advanced split">${escapeHtml(c.level)}</span>` : ""}
           ${c.has_code ? `<span class="level-chip code-chip" title="Planned from the code ratio: this card carries code">Code</span>` : ""}
           <span class="visual-indicator">${visTag}</span>
@@ -2711,10 +3004,9 @@ function renderOutlineGate(outlineData) {
     // The visual cards planned for this card sit right after it, in the order they will be made.
     mine.forEach(v => {
       grid.innerHTML += `
-        <div class="outline-card outline-visual-card" id="outlineVisualNode_${escapeHtml(v.visual_id)}" style="border-style: dashed;">
+        <div class="outline-card outline-visual-card" id="outlineVisualNode_${escapeHtml(v.visual_id)}" tabindex="0" data-type-group="visual" style="border-style: dashed;">
           <div class="outline-card-top">
             <span class="card-num-badge">${escapeHtml(v.visual_id)}</span>
-            <span class="card-time-badge">${escapeHtml(VISUAL_MAKER[v.kind] || "")}</span>
           </div>
           <div class="outline-card-title">${escapeHtml(KIND_LABEL[v.kind] || "Visual")}: ${escapeHtml(v.title)}</div>
           <div class="outline-card-desc"><strong>Prompt:</strong> ${escapeHtml(v.prompt || "")}</div>
@@ -2910,7 +3202,7 @@ async function submitSingleCardChat() {
   document.getElementById("singleCardChatModal").classList.add("hidden");
 
   try {
-    showLoader(`Revising Card ${cardIndex} with Claude Sonnet...`);
+    showLoader(`Lumen is revising card ${cardIndex}...`);
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/card-assist`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3299,7 +3591,7 @@ async function onOutlineRethink() {
   if (feedback === null) return;
 
   try {
-    showLoader("ReThinking & Re-architecting Outline with Claude Sonnet...");
+    showLoader("Lumen is reworking the outline...");
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3350,7 +3642,7 @@ async function onOutlineGtg() {
   if (tc && tc.status !== "ok" && !confirm(tc.message + "\n\nApprove the outline anyway?")) return;
   if (!confirm("Are you sure you want to approve the Outline (GTG) and start drafting Card 1?")) return;
   try {
-    showLoader("Locking Outline [GTG] & Drafting Card 1 with Claude Sonnet...");
+    showLoader("Lumen is approving the outline and drafting card 1...");
 
     await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/action`, {
       method: "POST",
@@ -3458,7 +3750,7 @@ async function advanceNextCard(targetCardIndex) {
   if (!confirm((agendaWarn ? agendaWarn + "\n\nPress Cancel to fix the agenda items first, or OK to write the card anyway.\n\n" : "") + `Are you sure you want to generate Card ${targetCardIndex}?`)) return;
 
   try {
-    showLoader(`Drafting Card ${targetCardIndex} with Claude Sonnet...`);
+    showLoader(`Lumen is drafting card ${targetCardIndex}...`);
     const secId = `sec_${Math.max(1, Math.ceil(targetCardIndex / 4))}`;
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${targetCardIndex}&end_card=${targetCardIndex}&section_id=${secId}`, {
       method: "POST"
@@ -4176,9 +4468,10 @@ function timingChips(c) {
 function timeCheckHtml(check) {
   if (!check) return "";
   const bad = check.status !== "ok";
-  const style = bad ? "background:#fef3c7;border:1px solid #f59e0b;color:#78350f;" : "background:#dcfce7;border:1px solid #86efac;color:#166534;";
-  return `<div class="time-check time-check-${escapeHtml(check.status)}" role="status" style="${style}margin:8px 0;padding:8px 12px;border-radius:8px;font-size:0.86rem;">` +
-         `${bad ? "<strong>" + (check.status === "under" ? "Under the class length. " : "Over the class length. ") + "</strong>" : ""}${escapeHtml(check.message)}</div>`;
+  // one plain line, no box: only the warning words are coloured
+  const style = "margin:0 0 14px;font-size:0.9rem;line-height:1.5;color:#475569;";
+  return `<div class="time-check time-check-${escapeHtml(check.status)}" role="status" style="${style}">` +
+         `${bad ? "<strong style=\"color:#92400e;font-weight:700;\">" + (check.status === "under" ? "Under the class length. " : "Over the class length. ") + "</strong>" : ""}${escapeHtml(check.message)}</div>`;
 }
 
 // The class's time, under the title of the written script: planned minutes and how long the words take to say, against the chosen class length
@@ -4528,7 +4821,7 @@ function renderCardsStream(cards) {
     if (visualHtml && c.visual_source === 'placeholder') {
       visualHtml += `<div style="margin: -8px 0 12px; font-size: 0.78rem; color: var(--text-muted); text-align: center;"><em>Placeholder visual. ${escapeHtml(c.visual_note || '')}</em></div>`;
     } else if (visualHtml && c.visual_source) {
-      visualHtml += `<div style="margin: -8px 0 12px; font-size: 0.72rem; color: var(--text-muted); text-align: center;">${c.visual_source === 'web_search' ? 'web picture from Wikimedia Commons. Check there is no watermark or logo before approving' : 'made by ' + (c.visual_source === 'claude' ? 'Claude' : 'Gemini')}</div>`;
+      if (c.visual_source === 'web_search') visualHtml += `<div style="margin: -8px 0 12px; font-size: 0.72rem; color: var(--text-muted); text-align: center;">Web picture from Wikimedia Commons. Check there is no watermark or logo before approving.</div>`;
     }
 
     const quizHtml = c.quiz ? formatQuiz(c.quiz, c.card_index) : '';
@@ -4939,10 +5232,10 @@ function dlWordFile(html, images) {
   });
   return out + `--${b}--`;
 }
-async function dlPrintPdf() {
+async function dlPrintPdf(scriptId = currentScriptId) {
   try {
     showLoader("Preparing the PDF...");
-    const r = await fetch(`${API_BASE}/scripts/${currentScriptId}/export/html?print=true`);
+    const r = await fetch(`${API_BASE}/scripts/${scriptId}/export/html?print=true`);
     if (!r.ok) throw new Error(`the server answered ${r.status}`);
     const data = await r.json();
     const frame = document.createElement("iframe");
@@ -4957,6 +5250,12 @@ async function dlPrintPdf() {
     setTimeout(() => frame.remove(), 120000);
   } catch (err) { hideLoader(); alert("Could not prepare the PDF: " + (err.message || err)); }
 }
+
+// A reviewer can print a script, or save it as a PDF, straight from the review window
+window.printScriptForReview = async function (scriptId, title) {
+  recordClientActivity("Script Downloaded", `Printed '${title || "script"}' as PDF`);
+  await dlPrintPdf(scriptId);
+};
 
 window.downloadScript = async function (format) {
   if (format !== "markdown") recordClientActivity("Script Downloaded", `Downloaded '${scriptLabelNow()}' as ${String(format).toUpperCase()}`);   // the Markdown export is recorded by the server
@@ -5488,7 +5787,7 @@ async function onSubmitChatAssist() {
   }
 
   try {
-    showLoader("Claude Sonnet Executing Card Revision...");
+    showLoader("Lumen is applying the card revision...");
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/chat-assist`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6024,7 +6323,7 @@ async function openVisualEditor(visualId) {
   wrap.innerHTML = `
     <div style="background:var(--bg-card,#fff);color:var(--text-primary,#111);border-radius:12px;padding:20px 22px;width:min(560px,92vw);max-height:90vh;overflow:auto;">
       <h3 style="margin:0 0 4px;">Edit visual ${escapeHtml(spec.visual_id)}</h3>
-      <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:12px;">After card ${escapeHtml(spec.card_index || "?")}. Status: ${escapeHtml(spec.status)}. Diagrams and animations are made by Claude.</div>
+      <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:12px;">After card ${escapeHtml(spec.card_index || "?")}. Status: ${escapeHtml(spec.status)}.</div>
       <label style="font-weight:600;font-size:0.85rem;">Title</label>
       <input id="vedTitle" style="width:100%;margin:4px 0 10px;padding:7px;" value="${escapeHtml(spec.title || "")}">
       <label style="font-weight:600;font-size:0.85rem;">Kind</label>
@@ -9080,6 +9379,7 @@ window.viewScriptReadonly = async function (scriptId) {
           <span>${script.cards ? script.cards.length : 0} Spoken Cards</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn btn-secondary" style="padding: 5px 12px; font-size: 0.8rem;" onclick="printScriptForReview(${script.id}, '${String(script.class_title || "").replace(/[\\'"<>]/g, "")}')" title="Print this script, or save it as a PDF">Print / Save PDF</button>
           <button class="btn btn-secondary" style="padding: 5px 12px; font-size: 0.8rem;" onclick="navigator.clipboard.writeText(window.location.origin + '/script/' + '${script.shareable_uuid || script.uuid}'); alert('Permalink copied!');">Copy Shareable Link</button>
           ${currentUser && (currentUser.role === 'admin' || currentUser.role === 'mo' || (currentUser.role === 'sme' && script.user_id === currentUser.id)) ? `<button class="btn btn-warning" style="padding: 5px 12px; font-size: 0.8rem; background:rgba(239,68,68,0.12); color:var(--danger-color); border:1px solid rgba(239,68,68,0.3);" onclick="deleteScriptDirectly(${script.id}, '${escapeHtml(script.class_title)}')">Delete Script</button>` : ''}
           ${currentUser && (currentUser.role === 'mo' || currentUser.role === 'admin') ? gtgButtonHtml : ''}
@@ -10075,6 +10375,7 @@ function usageShowError(message) {
 }
 
 async function loadApiUsageData() {
+  if (!currentUser || currentUser.role !== "admin") return;                  // what the tool spends is for administrators only; the server refuses everyone else too
   const modal = document.getElementById("apiUsageModal");
   const statsTab = document.getElementById("usageStatsBody");
   if (modal && !modal.classList.contains("hidden") && statsTab && !statsTab.classList.contains("hidden")) loadUsageStats();
@@ -10082,7 +10383,7 @@ async function loadApiUsageData() {
   const daysEl = document.getElementById("usageDays");
   const days = daysEl ? Number(daysEl.value || 0) : 0;
   try {
-    const res = await fetch(`${API_BASE}/llm/usage?days=${days}`);
+    const res = await fetch(`${API_BASE}/llm/usage?days=${days}&actor_id=${currentUser.id}`);
     if (!res.ok) {
       let detail = "";
       try { detail = (await res.json()).detail || ""; } catch (e) { /* not JSON */ }
@@ -10281,7 +10582,7 @@ async function loadUsageStats() {
   const days = Number((document.getElementById("usageDays") || {}).value || 0);
   if (!box) return;
   try {
-    const res = await fetch(`${API_BASE}/llm/stats?days=${days}`);
+    const res = await fetch(`${API_BASE}/llm/stats?days=${days}&actor_id=${currentUser.id}`);
     if (!res.ok) throw new Error(`The server answered ${res.status}`);
     const d = await res.json();
     if (err) err.classList.add("hidden");
@@ -10398,7 +10699,7 @@ function renderScriptClock() {                                               // 
   const box = document.getElementById("scriptTimer"), text = document.getElementById("scriptTimerText");
   if (!box || !text) return;
   const now = new Date();
-  text.textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
+  text.textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
   const today = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   box.classList.remove("hidden", "done");
   const role = (typeof currentUser !== "undefined" && currentUser) ? currentUser.role : null;
@@ -10441,18 +10742,22 @@ function updateGeneratorProgress() {
   }
 }
 ["input", "change"].forEach(t => document.addEventListener(t, (e) => { if (e.target.closest && e.target.closest("#smeInputsContainer")) updateGeneratorProgress(); }));
-setInterval(() => { updateGeneratorProgress(); maybeStartGeneratorTour(); }, 800);                // also follows fields filled by code; and starts the walkthrough for anyone who has not seen it
+setInterval(() => { updateGeneratorProgress(); maybeStartGeneratorTour(); maybeStartViewTours(); }, 800);                // also follows fields filled by code; and starts the walkthrough for anyone who has not seen it
 
 
 // ---- guided tour: a spotlight and a short note for each part of a screen -------------------------------------------------------------------------
 const TOUR_STORE = "script_studio_tour_seen";
 const tourServer = { uid: null, seen: new Set(), loaded: false, loading: false };
 function tourStoreKey() { return `${TOUR_STORE}_${currentUser ? currentUser.id : "anon"}`; }          // per person, so a new person on the same browser sees the walkthrough too
+const tourResetKey = () => `${TOUR_STORE}_reset_${currentUser ? currentUser.id : "anon"}`;       // tours the person asked to see again (the server still remembers they saw them)
+const tourResetList = () => { try { return (localStorage.getItem(tourResetKey()) || "").split(",").filter(Boolean); } catch (e) { return []; } };
 function tourSeen(key) {
+  if (tourResetList().includes(key)) return false;
   if (tourServer.uid === (currentUser && currentUser.id) && tourServer.seen.has(key)) return true;
   try { return (localStorage.getItem(tourStoreKey()) || "").split(",").includes(key); } catch (e) { return false; }
 }
 function tourMarkSeen(key) {
+  try { const left = tourResetList().filter(k => k !== key); if (left.length) localStorage.setItem(tourResetKey(), left.join(",")); else localStorage.removeItem(tourResetKey()); } catch (e) { /* storage may be off */ }
   try { const seen = (localStorage.getItem(tourStoreKey()) || "").split(",").filter(Boolean); if (!seen.includes(key)) seen.push(key); localStorage.setItem(tourStoreKey(), seen.join(",")); } catch (e) { /* storage may be off */ }
   tourServer.seen.add(key);
   recordClientActivity("Tour Seen", `Finished the walkthrough: ${key}`);                                  // the server keeps it, so it follows the person to another browser
@@ -10541,6 +10846,17 @@ function tourPlace() {
   pop.style.left = `${Math.max(8, Math.min(vw - pw - 8, left))}px`;
 }
 
+window.restartTour = function () {
+  const keys = ["generator", ...Object.keys(VIEW_TOURS)];                  // every walkthrough, so the person can see them all again
+  try { localStorage.setItem(tourResetKey(), keys.join(",")); } catch (e) { /* storage may be off */ }
+  keys.forEach(k => tourServer.seen.delete(k));
+  const here = currentViewTour();
+  if (here) { startViewTour(here, true); return; }
+  const view = document.getElementById("smeInputsView");
+  if (view && view.offsetParent !== null) startGeneratorTour(true);
+  else showNotice("The tour will start when you open a screen that has one.");
+};
+
 function startGeneratorTour(manual) {
   const view = document.getElementById("smeInputsView");
   if (!view || view.classList.contains("hidden") || view.offsetParent === null) return;
@@ -10554,10 +10870,469 @@ function startGeneratorTour(manual) {
     { target: "#initScriptBtn", title: "Generate the outline", body: "This builds the lesson outline: every card, its type, its minutes and the agenda item it covers. You can change any card, or ask the Chat to change it, then approve it. The cards are written only after you approve." }
   ]);
 }
+// ---- Walkthroughs for the dashboard, the outline review and the script draft. Each starts once, the first time an author opens that screen ----
+const VIEW_TOURS = {
+  dashboard: {
+    view: "smeProgramsLandingView",
+    steps: [
+      { target: null, title: "My Enrolled Programs", body: "This is your home page. It shows the programs you are enrolled in, and the scripts that need your attention." },
+      { target: "#smeSummary", title: "Summary tiles", body: "Each tile is a count, such as Pending review or Changes requested. <b>Select a tile</b> to list those scripts, sort them, or export them." },
+      { target: "#smeResume", title: "Continue where you left off", body: "This shows the script you worked on most recently and its next step. Select <b>Continue</b> to open it." },
+      { target: "#smeEnrolledProgramsGrid", title: "Your programs", body: "Each card is a program. Programs that need your action come first, with an orange dot. Select <b>Open</b> to enter a program." },
+      { target: "#smeRefreshBtn", title: "Keep the figures current", body: "The line above the tiles shows when the figures were last updated. Select <b>Refresh</b> to update them now." },
+      { target: "#acctBtn", title: "Your account menu", body: "Select your name for <b>Help guide</b>, <b>Restart the tour</b>, <b>Dark theme</b> and <b>Sign out</b>." }
+    ]
+  },
+  outline: {
+    view: "outlineGate",
+    steps: [
+      { target: null, title: "Stage 2: Outline review", body: "Script Studio has drafted a lesson outline. <b>Check it before any script is written.</b> Nothing is written until you approve the outline." },
+      { target: "#outlineCardsList", title: "Review every card", body: "Each card shows its type, its duration and the agenda item it covers. Edit a card, or ask <b>AI Chat Assist</b> to change it. Delete any card that does not belong." },
+      { target: "#outlineMenu .outline-menu-toggle", title: "Add a card", body: "Open <b>More options</b> and choose <b>Add extra card</b> when the outline is missing something the class needs." },
+      { target: "#outlineMenu .outline-menu-toggle", title: "Regenerate only when needed", body: "<b>Regenerate outline</b> is in <b>More options</b>. It replaces the whole draft, so use it only when the outline needs replacing, not for small fixes." },
+      { target: "#outlineApproveBar", title: "Confirm and approve", body: "Tick <b>I have read every card</b> at the bottom of the page. Approve becomes available once you have ticked it." },
+      { target: "#outlineGtgBtn", title: "Approve and write the script", body: "<b>Approve outline &amp; write script</b>, at the bottom right, starts writing the cards from the approved outline." }
+    ]
+  },
+  script: {
+    view: "studioView",
+    steps: [
+      { target: null, title: "Stage 3: Script draft", body: "The cards are written from your approved outline, in order. Read them, edit them, and add what the class needs." },
+      { target: "#scriptDocumentArea", title: "Work on the cards", body: "Edit any card's text. Visuals, code and quizzes appear inside the card. Stage directions are the short italic notes that tell the presenter how to deliver it." },
+      { target: "#smeItemsBtn", title: "Needs from the SME", body: "This lists the facts only you can supply, such as your name and role, that the script is waiting for." },
+      { target: "#scriptSettingsBtn2", title: "Script settings", body: "Change the programming language, quiz types, running example and style at any time." },
+      { target: "#downloadDropdownBtn", title: "Download", body: "Choose the format you need: PDF, Word, a web page, Markdown, plain text, or code. The menu offers only the formats that suit this script." },
+      { target: "#airRunBtn", title: "Stage 4: AI review", body: "<b>Run AI review</b> checks the script before the Module Owner sees it. Read the findings, accept or remove each one, and confirm what only you can check." },
+      { target: "#submitToMoBtn", title: "Submit to MO", body: "When the review is clear, <b>Submit to MO</b> sends the script to the Module Owner for approval." }
+    ]
+  }
+};
+function currentViewTour() {
+  if (!currentUser || currentUser.role !== "sme") return null;
+  for (const [key, t] of Object.entries(VIEW_TOURS)) {
+    const el = document.getElementById(t.view);
+    if (el && el.offsetParent !== null) return key;
+  }
+  return null;
+}
+function startViewTour(key, manual) {
+  const t = VIEW_TOURS[key];
+  if (!t) return;
+  startTour(key, t.steps);
+  if (manual) return;
+}
+function maybeStartViewTours() {
+  if (!currentUser || currentUser.role !== "sme" || tourState || smeRevising) return;
+  if (!tourServer.loaded || tourServer.uid !== currentUser.id) { tourLoadSeen(); return; }     // wait until the server has said what this person has seen
+  const key = currentViewTour();
+  if (!key || tourSeen(key)) return;
+  setTimeout(() => { if (!tourState && !tourSeen(key) && currentViewTour() === key) startViewTour(key, false); }, 700);
+}
+
 function maybeStartGeneratorTour() {
   const view = document.getElementById("smeInputsView");
   if (!currentUser || currentUser.role !== "sme" || tourState || smeRevising || !view || view.classList.contains("hidden") || view.offsetParent === null) return;
   if (!tourServer.loaded || tourServer.uid !== currentUser.id) { tourLoadSeen(); return; }                // wait until the server has said what this person has seen
   if (tourSeen("generator") || tourState) return;
   setTimeout(() => { const v = document.getElementById("smeInputsView"); if (!tourSeen("generator") && !tourState && v && v.offsetParent !== null) startGeneratorTour(false); }, 700);
+}
+
+
+// Sign-in page footer: is the server up, and which build is it. Checked when the page opens and again every minute while it is showing.
+async function refreshServiceStatus() {
+  const box = document.getElementById("hpStatus"), text = document.getElementById("hpStatusText");
+  if (!box || !text) return;
+  const view = document.getElementById("homeDashboardView");
+  if (view && view.classList.contains("hidden")) return;                     // not showing: nothing to update
+  let state = "down", label = "Cannot reach the server";
+  try {
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(`${API_BASE}/health`, { cache: "no-store", signal: ctrl.signal });
+    clearTimeout(timer);
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    if (body && body.status === "ok") { state = "ok"; label = "All systems working"; }
+    else if (body) { state = "warn"; label = "Some services are down"; }
+    if (body && body.build) label += " \u00b7 build " + body.build;
+  } catch (e) { /* keep "Cannot reach the server" */ }
+  box.dataset.state = state; text.textContent = label;
+}
+refreshServiceStatus();
+setInterval(refreshServiceStatus, 60000);
+
+
+// ---- Header: who is signed in, the cost button (administrators only), and the notification bell ----
+function updateHeaderAccount(user) {
+  const box = document.getElementById("hdrAccount");
+  if (box) {
+    box.classList.toggle("hidden", !user);
+    if (user) {
+      const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+      set("hdrAvatar", getInitials(user.name)); set("hdrName", user.name); set("hdrRole", getRoleLabel(user.role));
+      set("acctAvatar", getInitials(user.name)); set("acctName", user.name); set("acctEmail", user.email || ""); set("acctRole", getRoleLabel(user.role));
+    }
+  }
+  const usageBtn = document.getElementById("apiUsageBtn");
+  if (usageBtn) usageBtn.classList.toggle("hidden", !(user && user.role === "admin"));
+  const tourBtn = document.getElementById("restartTourBtn");
+  if (tourBtn) tourBtn.classList.toggle("hidden", !(user && user.role === "sme"));
+  const bell = document.getElementById("notifBtn");
+  if (bell) bell.classList.toggle("hidden", !(user && (user.role === "sme" || user.role === "mo")));
+  if (!user) { const p = document.getElementById("notifPanel"); if (p) p.classList.add("hidden"); closeAccountMenu(); notifItems = []; }
+  else { loadApiUsageData(); loadNotifications(); }
+}
+
+let notifItems = [];
+const notifSeenKey = () => `scaler_notif_seen_${currentUser ? currentUser.id : 0}`;
+const NOTIF_TITLES = { approved: "Script approved", changes: "Changes requested", review: "Waiting for your review" };
+
+function notifTimeAgo(iso) {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
+  const d = Math.round(mins / 1440);
+  return d === 1 ? "yesterday" : `${d} days ago`;
+}
+
+function renderNotifications() {
+  const seen = localStorage.getItem(notifSeenKey()) || "";
+  const unread = notifItems.filter(i => i.at > seen).length;
+  const count = document.getElementById("notifCount");
+  if (count) { count.textContent = unread > 9 ? "9+" : String(unread); count.classList.toggle("hidden", !unread); }
+  const bell = document.getElementById("notifBtn");
+  if (bell) bell.setAttribute("aria-label", unread ? `Notifications, ${unread} new` : "Notifications");
+  const panel = document.getElementById("notifPanel");
+  if (!panel) return;
+  panel.innerHTML = `<div class="notif-head">Notifications</div>` + (notifItems.length
+    ? `<ul class="notif-list">${notifItems.map(i => `
+        <li><button type="button" class="notif-item${i.at > seen ? " new" : ""}" onclick="openNotification(${i.script_id})">
+          <span class="notif-dot notif-${escapeHtml(i.kind)}" aria-hidden="true"></span>
+          <span class="notif-body">
+            <strong>${escapeHtml(NOTIF_TITLES[i.kind] || "Update")}</strong>
+            <span class="notif-script">${escapeHtml(i.title)}${i.program ? ` \u00b7 ${escapeHtml(i.program)}` : ""}</span>
+            <span class="notif-text">${escapeHtml(i.text)}</span>
+            <small>${escapeHtml(notifTimeAgo(i.at))}</small>
+          </span>
+        </button></li>`).join("")}</ul>`
+    : `<div class="notif-empty">You are all caught up. Approvals and requests for changes will show here.</div>`);
+}
+
+async function loadNotifications() {
+  if (!currentUser || !(currentUser.role === "sme" || currentUser.role === "mo")) return;
+  try {
+    const res = await fetch(`${API_BASE}/notifications?actor_id=${currentUser.id}`, { cache: "no-store" });
+    if (!res.ok) return;
+    notifItems = (await res.json()).items || [];
+    renderNotifications();
+  } catch (e) { /* the bell just keeps what it had */ }
+}
+
+window.toggleNotifications = function (ev) {
+  if (ev) ev.stopPropagation();
+  const panel = document.getElementById("notifPanel"), bell = document.getElementById("notifBtn");
+  if (!panel) return;
+  const open = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !open);
+  if (bell) bell.setAttribute("aria-expanded", String(open));
+  if (open) {
+    renderNotifications();                                                 // shows which ones are new...
+    if (notifItems.length) localStorage.setItem(notifSeenKey(), notifItems[0].at);   // ...then counts them as read
+    const count = document.getElementById("notifCount"); if (count) count.classList.add("hidden");
+  }
+};
+
+window.openNotification = async function (scriptId) {
+  const panel = document.getElementById("notifPanel"); if (panel) panel.classList.add("hidden");
+  const bell = document.getElementById("notifBtn"); if (bell) bell.setAttribute("aria-expanded", "false");
+  try {
+    if (currentUser && currentUser.role === "sme" && typeof loadExistingScriptIntoStudio === "function") await loadExistingScriptIntoStudio(scriptId);
+    else if (typeof viewScriptReadonly === "function") await viewScriptReadonly(scriptId);
+  } catch (e) { console.error("Could not open the script from the notification:", e); }
+};
+
+document.addEventListener("click", (e) => {
+  const panel = document.getElementById("notifPanel");
+  if (panel && !panel.classList.contains("hidden") && (!e.target.closest(".hdr-notif-wrap") || e.target === panel)) {       // outside, or on the dimmed area beside the panel
+    panel.classList.add("hidden");
+    const bell = document.getElementById("notifBtn"); if (bell) bell.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const panel = document.getElementById("notifPanel");
+  if (panel && !panel.classList.contains("hidden")) { panel.classList.add("hidden"); const b = document.getElementById("notifBtn"); if (b) { b.setAttribute("aria-expanded", "false"); b.focus(); } }
+});
+setInterval(loadNotifications, 60000);
+
+// Account menu: name, email, role, theme and sign out in one place
+function closeAccountMenu() {
+  const m = document.getElementById("acctMenu"), b = document.getElementById("acctBtn");
+  if (m) m.classList.add("hidden");
+  if (b) b.setAttribute("aria-expanded", "false");
+}
+window.toggleAccountMenu = function (ev) {
+  if (ev) ev.stopPropagation();
+  const m = document.getElementById("acctMenu"), b = document.getElementById("acctBtn");
+  if (!m) return;
+  const open = m.classList.contains("hidden");
+  m.classList.toggle("hidden", !open);
+  if (b) b.setAttribute("aria-expanded", String(open));
+  const n = document.getElementById("notifPanel"); if (open && n) n.classList.add("hidden");
+};
+document.addEventListener("click", (e) => { if (!e.target.closest("#hdrAccount")) closeAccountMenu(); else if (e.target.closest(".acct-item")) closeAccountMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const b = document.getElementById("acctBtn"), open = !document.getElementById("acctMenu")?.classList.contains("hidden"); closeAccountMenu(); if (open && b) b.focus(); } });
+
+
+// ---- When the server cannot be reached, or the AI is busy: say so calmly, keep trying, and offer Retry ----
+(function () {
+  const nativeFetch = window.fetch.bind(window);
+  let down = false, timer = null, tries = 0, lastAction = null;
+  const isApi = (u) => String(u).startsWith(API_BASE);
+  const urlOf = (input) => String(input && input.url ? input.url : input);
+
+  // the last button the person pressed: Retry presses it again, which is what they would do by hand
+  document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("button"); if (b && !b.closest("#aiNotice, #connBanner")) lastAction = b; }, true);
+
+  function banner() {
+    let b = document.getElementById("connBanner");
+    if (!b) {
+      b = document.createElement("div");
+      b.id = "connBanner"; b.className = "conn-banner hidden"; b.setAttribute("role", "status");
+      b.innerHTML = `<span class="conn-dot" aria-hidden="true"></span><span id="connText"></span><button type="button" id="connRetry" class="conn-retry">Retry now</button>`;
+      document.body.appendChild(b);
+      b.querySelector("#connRetry").onclick = async () => {
+        const btn = b.querySelector("#connRetry"), label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Checking\u2026"; tries = 0;
+        const [up] = await Promise.all([check(), new Promise(r => setTimeout(r, 700))]);       // a check that answers at once would look like nothing happened
+        btn.disabled = false;
+        if (up) { btn.textContent = label; return; }
+        btn.textContent = navigator.onLine === false ? "Still offline" : "Still not reachable";
+        setTimeout(() => { btn.textContent = label; }, 2500);
+      };
+    }
+    return b;
+  }
+  function showBanner(text, ok) {
+    const b = banner();
+    b.classList.remove("hidden"); b.classList.toggle("ok", !!ok);
+    b.querySelector("#connText").textContent = text;
+    b.querySelector("#connRetry").classList.toggle("hidden", !!ok);
+  }
+  function goDown(why) {
+    if (!down) { down = true; tries = 0; }
+    showBanner(why === "offline" ? "You are offline. Check your internet connection. Your work is saved; we will reconnect automatically."
+      : why === "server" ? "The server had a problem. Trying again… Your work is saved."
+      : "Can't reach the server. Trying again… Your work is saved.", false);
+    clearTimeout(timer); timer = setTimeout(check, Math.min(15000, 2000 + tries * 2000));
+  }
+  async function check() {
+    clearTimeout(timer);
+    tries++;
+    if (navigator.onLine === false) { goDown("offline"); return false; }      // the browser says there is no network: a server on this same machine would still answer, so do not trust it
+    try {
+      const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 6000);
+      const r = await nativeFetch(`${API_BASE}/health`, { cache: "no-store", signal: ctrl.signal });
+      clearTimeout(t);
+      if ((r.ok || r.status === 200) && navigator.onLine !== false) { backUp(); return true; }
+    } catch (e) { /* still down */ }
+    goDown(navigator.onLine === false ? "offline" : "network");
+    return false;
+  }
+  function backUp() {
+    down = false; tries = 0;
+    showBanner("Back online.", true);
+    setTimeout(() => { if (!down) document.getElementById("connBanner")?.classList.add("hidden"); }, 3000);
+    try { if (typeof refreshSmeDashboard === "function" && document.getElementById("smeProgramsLandingView")?.offsetParent) refreshSmeDashboard(); } catch (e) { /* the page refreshes itself later */ }
+  }
+  window.addEventListener("offline", () => goDown("offline"));
+  window.addEventListener("online", () => { tries = 0; check(); });
+
+  function aiNotice(code, detail) {
+    const retryable = code === "ai_busy" || code === "ai_failed";
+    const text = {
+      ai_busy: ["The AI is busy right now", "Too many requests at once, or the AI is slow to answer. Nothing was lost. Wait a few seconds, then try again."],
+      ai_failed: ["The AI could not finish this", "It did not give a usable answer this time. Nothing was lost. Trying again usually works."],
+      ai_budget: ["The AI budget has been reached", "No more AI calls can be made until an administrator raises the limit. Your work is saved."],
+      ai_setup: ["The AI is not set up correctly", "Please tell an administrator. Your work is saved."],
+    }[code] || ["The AI could not answer", "Please try again."];
+    document.getElementById("aiNotice")?.remove();
+    const n = document.createElement("div");
+    n.id = "aiNotice"; n.className = "ai-notice"; n.setAttribute("role", "alert");
+    n.innerHTML = `<div class="ai-notice-body"><strong></strong><span></span>${detail ? `<small></small>` : ""}</div>
+      <div class="ai-notice-actions">${retryable ? `<button type="button" class="att-open att-open-main" id="aiRetry">Retry</button>` : ""}<button type="button" class="att-open" id="aiDismiss">Dismiss</button></div>`;
+    n.querySelector("strong").textContent = text[0]; n.querySelector("span").textContent = text[1];
+    if (detail) n.querySelector("small").textContent = detail;
+    document.body.appendChild(n);
+    const close = () => n.remove();
+    n.querySelector("#aiDismiss").onclick = close;
+    const retry = n.querySelector("#aiRetry");
+    if (retry) retry.onclick = () => {
+      close();
+      if (lastAction && lastAction.isConnected && !lastAction.disabled) lastAction.click();
+      else showNotice("Go back to the step you were on and try it again.");
+    };
+    (retry || n.querySelector("#aiDismiss")).focus({ preventScroll: true });
+    setTimeout(close, 90000);
+  }
+
+  window.fetch = async function (input, init) {
+    const url = urlOf(input);
+    if (!isApi(url) || url.includes("/health")) return nativeFetch(input, init);
+    let res;
+    try { res = await nativeFetch(input, init); }
+    catch (err) {
+      if (err && err.name === "AbortError") throw err;                        // the page cancelled it on purpose
+      goDown(navigator.onLine === false ? "offline" : "network");
+      throw err;
+    }
+    if (down && res.ok) backUp();
+    if (res.status === 502 || res.status === 504) goDown("server");
+    else if (res.status === 503) {
+      res.clone().json().then(b => {
+        if (b && typeof b.code === "string" && b.code.startsWith("ai_")) aiNotice(b.code, b.detail);
+        else if (b && typeof b.detail === "string" && /\bAI\b.*\b(not configured|not set up)\b/i.test(b.detail)) aiNotice("ai_setup", b.detail);
+        else if (!(b && typeof b.detail === "string")) goDown("server");              // a message from the app is not an outage; a bare 503 from a proxy is
+      }).catch(() => goDown("server"));
+    }
+    return res;
+  };
+})();
+
+
+// ---- "About N to M cards": the same rule the outline uses (one card for every 5 to 6.4 minutes; see LIMITS in backend/agents/shared_context.py)
+function updateDurationCards() {
+  const box = document.getElementById("durationCards");
+  const mins = parseInt(document.getElementById("durationSelect")?.value || "", 10);
+  if (!box) return;
+  if (!mins) { box.classList.add("hidden"); box.textContent = ""; return; }
+  box.textContent = `About ${Math.round(mins / 6.4)} to ${Math.round(mins / 5)} cards for a ${mins}-minute class.`;
+  box.classList.remove("hidden");
+}
+document.addEventListener("change", (e) => { if (e.target && e.target.id === "durationSelect") updateDurationCards(); });
+
+
+// ---- Outline review: arrow keys move between cards, Enter opens Edit, and the type dots filter the cards
+(function () {
+  const grid = document.getElementById("outlineCardsList");
+  if (!grid) return;
+  let filter = "all";
+  const visibleCards = () => [...grid.querySelectorAll(".outline-card")].filter(c => !c.classList.contains("filtered-out") && c.offsetParent !== null);
+  function columns(cards) {                                 // how many cards sit in a row, read from the layout
+    if (!cards.length) return 1;
+    const top = cards[0].offsetTop;
+    return Math.max(1, cards.filter(c => c.offsetTop === top).length);
+  }
+  grid.addEventListener("keydown", (e) => {
+    const card = e.target;
+    if (!card.classList || !card.classList.contains("outline-card") || e.target !== card) return;     // only when the card itself has the focus
+    const cards = visibleCards(), i = cards.indexOf(card);
+    if (i < 0) return;
+    const cols = columns(cards);
+    let to = null;
+    if (e.key === "ArrowRight") to = cards[i + 1];
+    else if (e.key === "ArrowLeft") to = cards[i - 1];
+    else if (e.key === "ArrowDown") to = cards[i + cols] || cards[cards.length - 1];
+    else if (e.key === "ArrowUp") to = cards[i - cols] || cards[0];
+    else if (e.key === "Home") to = cards[0];
+    else if (e.key === "End") to = cards[cards.length - 1];
+    else if (e.key === "Enter") { e.preventDefault(); card.querySelector(".btn-edit")?.click(); return; }
+    if (to) { e.preventDefault(); to.focus(); to.scrollIntoView({ block: "nearest" }); }
+  });
+
+  function applyFilter() {
+    const counts = { all: 0, teach: 0, quiz: 0, open: 0, other: 0 };
+    grid.querySelectorAll(".outline-card").forEach(card => {
+      const g = card.dataset.typeGroup || "other";
+      if (g !== "visual") { counts.all++; counts[g] = (counts[g] || 0) + 1; }
+      card.classList.toggle("filtered-out", !(filter === "all" || g === filter));
+    });
+    document.querySelectorAll("#outlineFilters .ol-filter").forEach(b => {
+      const f = b.dataset.filter, on = f === filter;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      const n = b.querySelector("b"); if (n) n.textContent = String(counts[f] || 0);
+    });
+  }
+  document.getElementById("outlineFilters")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".ol-filter"); if (!b) return;
+    filter = b.dataset.filter; applyFilter();
+  });
+  new MutationObserver(applyFilter).observe(grid, { childList: true });        // the cards are drawn again after every change
+})();
+
+// ---- Outline review: balance the card minutes to the class length in one click (no AI), and undo it
+let outlineMinutesUndo = false;
+window.balanceOutlineMinutes = () => runOutlineBalance(false);
+window.undoOutlineBalance = () => runOutlineBalance(true);
+async function runOutlineBalance(undo) {
+  if (!currentScriptId || !currentUser) return;
+  try {
+    showLoader(undo ? "Putting the card minutes back..." : "Balancing the card minutes...");
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/balance?user_id=${currentUser.id}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ undo })
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `the server answered ${res.status}`);
+    outlineMinutesUndo = !!body.can_undo;
+    const fresh = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline?user_id=${currentUser.id}`);
+    if (fresh.ok) renderOutlineGate(await fresh.json());
+  } catch (err) {
+    alert("The minutes could not be changed: " + (err.message || err));
+  } finally {
+    hideLoader();
+  }
+}
+
+// ---- Outline review: "More options" menu (Script settings, Add extra card, Regenerate outline). Closes on a choice, outside click, or Escape.
+window.toggleOutlineMenu = function (ev) {
+  if (ev) ev.stopPropagation();
+  const panel = document.querySelector("#outlineMenu .outline-menu-panel"), btn = document.querySelector("#outlineMenu .outline-menu-toggle");
+  if (!panel) return;
+  const open = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !open);
+  btn?.setAttribute("aria-expanded", String(open));
+};
+function closeOutlineMenu() {
+  document.querySelector("#outlineMenu .outline-menu-panel")?.classList.add("hidden");
+  document.querySelector("#outlineMenu .outline-menu-toggle")?.setAttribute("aria-expanded", "false");
+}
+document.addEventListener("click", (e) => { if (!e.target.closest || !e.target.closest("#outlineMenu")) closeOutlineMenu(); else if (e.target.closest(".outline-menu-item")) closeOutlineMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOutlineMenu(); });
+
+
+// ---- Outline progress: a bar, a timer and the stages, timed from how long earlier outlines of this length took (no server change).
+const OUTLINE_STAGES = ["Reading the class details", "Planning the cards", "Checking the minutes", "Finishing the outline"];
+function outlineEstimateKey(mins) { return `scaler_outline_secs_${mins}`; }
+function outlineEstimateSeconds(mins) {
+  try { const v = parseFloat(localStorage.getItem(outlineEstimateKey(mins))); if (v > 0) return v; } catch (e) { /* storage may be off */ }
+  return Math.max(20, Math.round(15 + mins * 0.6));                             // a first guess, until a real outline of this length has been timed
+}
+function startOutlineProgress(mins) {
+  const box = document.getElementById("loaderProgress"), fill = document.getElementById("loaderBarFill"),
+        stage = document.getElementById("loaderStage"), timer = document.getElementById("loaderTimer"), bar = box?.querySelector(".loader-bar");
+  if (!box) return () => {};
+  const estimate = outlineEstimateSeconds(mins), t0 = Date.now();
+  const fmt = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  box.classList.remove("hidden");
+  const tick = () => {
+    const sec = (Date.now() - t0) / 1000;
+    const pct = Math.min(95, Math.round(sec / estimate * 100));               // never reaches 100 until the outline has arrived
+    fill.style.width = pct + "%"; if (bar) bar.setAttribute("aria-valuenow", String(pct));
+    const idx = Math.min(OUTLINE_STAGES.length - 1, Math.floor(sec / (estimate / OUTLINE_STAGES.length)));
+    stage.textContent = sec > estimate ? "Still working. This one is taking longer than usual." : OUTLINE_STAGES[idx];
+    timer.textContent = fmt(Math.floor(sec));
+  };
+  tick();
+  const id = setInterval(tick, 500);
+  return function stop(ok) {
+    clearInterval(id);
+    const sec = (Date.now() - t0) / 1000;
+    if (ok) {
+      try {                                                                     // remember how long this length really takes, for the next estimate
+        const old = parseFloat(localStorage.getItem(outlineEstimateKey(mins)));
+        localStorage.setItem(outlineEstimateKey(mins), String(old > 0 ? Math.round((old * 0.6 + sec * 0.4) * 10) / 10 : Math.round(sec * 10) / 10));
+      } catch (e) { /* storage may be off */ }
+    }
+    fill.style.width = ok ? "100%" : "0%";
+    setTimeout(() => { box.classList.add("hidden"); }, ok ? 300 : 0);
+  };
 }
