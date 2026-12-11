@@ -10,10 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, text
 
 from database import Base, sync_engine, SyncSessionLocal
-from models import Program, Track, Module, Class, Script, ScriptCard, ReviewAudit, MemoryLedger, VisualAsset, User, UserActivity, ScriptEvent, APIUsageLog, CardHistory
+from models import Program, Track, Module, Class, Script, ScriptCard, ReviewAudit, MemoryLedger, VisualAsset, User, UserActivity, ScriptEvent, APIUsageLog, CardHistory, HelpFeedback
 import agents.card_history  # noqa: F401  (registers the hook that saves a card's earlier words for Undo)
 from schemas import (
     LoginRequest, QuizEditRequest, QuizRegenerateRequest, CodeTryRequest,
@@ -195,9 +195,23 @@ app = FastAPI(
     version="1.0.0"
 )
 
+def _ai_failure_kind(message: str) -> str:
+    """What sort of AI failure this is, so the page can say the right thing: busy (a rate limit, an overload or a timeout: worth retrying), budget, setup (key or credit) or failed."""
+    low = (message or "").lower()
+    if "spending limit" in low or "budget" in low:
+        return "ai_budget"
+    if "api key" in low or "no credit" in low or "add credit" in low or "not configured" in low or "not set" in low:
+        return "ai_setup"
+    if any(k in low for k in ("busy", "rate limit", "lot of requests", "timed out", "timeout", "overloaded", "try again shortly", "try again in a minute")):
+        return "ai_busy"
+    return "ai_failed"
+
+
 @app.exception_handler(LLMUnavailable)
 async def llm_unavailable_handler(request, exc):
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
+    kind = _ai_failure_kind(str(exc))
+    headers = {"Retry-After": "30"} if kind == "ai_busy" else None
+    return JSONResponse(status_code=503, content={"detail": str(exc), "code": kind}, headers=headers)
 
 
 @app.exception_handler(Exception)
@@ -243,9 +257,76 @@ def get_db():
 # 1. CURRICULUM & CASCADING SELECTION ENDPOINTS
 # ==============================================================================
 
+def _app_version() -> str:
+    """The deployed build: Render's commit when it is there, otherwise the local git commit, otherwise blank."""
+    sha = (os.getenv("RENDER_GIT_COMMIT") or os.getenv("SOURCE_VERSION") or os.getenv("GIT_COMMIT") or "").strip()
+    if not sha:
+        try:
+            import subprocess
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, timeout=2).stdout.strip()
+        except Exception:
+            sha = ""
+    return sha[:7]
+
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "service": "Scaler Script Generator API", "version": "1.0.0"}
+    """Up/down for the sign-in page and for Render. The database is asked a trivial question, so a lost connection shows as "degraded" instead of "ok"."""
+    database = "ok"
+    try:
+        db = SyncSessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+        finally:
+            db.close()
+    except Exception:
+        database = "down"
+    return {"status": "ok" if database == "ok" else "degraded", "database": database, "service": "Scaler Script Generator API", "version": "1.0.0", "build": _app_version()}
+
+# ---- the bell in the header: what happened to this person's scripts
+
+@app.get("/api/notifications")
+def my_notifications(actor_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """What the signed-in person should hear about: an author is told when a script is approved or sent back with changes, and a Module Owner when a
+    script is waiting for their review. Worked out from the scripts themselves, so nothing extra is stored. The page remembers what was already read."""
+    import datetime as _dt
+    actor = _require_actor(db, actor_id)
+    since = _dt.datetime.utcnow() - _dt.timedelta(days=60)
+    items = []
+
+    def where(s):
+        c = s.class_entity
+        prog = c.module.track.program.name if c and c.module and c.module.track and c.module.track.program else ""
+        return (s.custom_class_title or (c.title if c else "") or f"Script {s.id}"), prog
+
+    def add(kind, s, at, text, by=""):
+        title, prog = where(s)
+        items.append({"id": f"{kind}-{s.id}-{int(at.timestamp())}", "kind": kind, "script_id": s.id, "title": title, "program": prog,
+                      "text": text, "by": by, "at": at.isoformat() + "Z"})
+
+    if actor.role == "sme":
+        for s in db.query(Script).filter(Script.user_id == actor.id).all():
+            if s.status == "GTG" and s.approved_at and s.approved_at >= since:
+                add("approved", s, s.approved_at, f"Approved{(' by ' + s.approved_by_name) if s.approved_by_name else ''}.", by=re.sub(r"\s*\((?:SME|MO|PM|Admin)\)\s*$", "", s.approved_by_name or "", flags=re.I).strip())
+            if (s.revision_note or "").strip() and s.status != "GTG":
+                at = s.revision_at or s.updated_at or _dt.datetime.utcnow()
+                if at >= since:
+                    note = " ".join(s.revision_note.split())
+                    short = f"{note[:140]}{'…' if len(note) > 140 else ''}"
+                    by = (s.revision_by or "").strip()
+                    asked = bool(by) and not by.lower().startswith("approval")
+                    add("changes", s, at, f"{by} asked for changes: {short}" if asked else short, by=re.sub(r"\s*\((?:SME|MO|PM|Admin)\)\s*$", "", by, flags=re.I).strip() if asked else "")       # a person asked, or the tool itself withdrew the approval
+    elif actor.role == "mo":
+        prog_ids = [p.id for p in actor.programs]
+        if prog_ids:
+            waiting = db.query(Script).join(Class, Script.class_id == Class.id).join(Module, Class.module_id == Module.id).join(Track, Module.track_id == Track.id) \
+                .filter(Track.program_id.in_(prog_ids), Script.status == "MO Approval").all()
+            sent = {sid: at for sid, at in db.query(ScriptEvent.script_id, func.max(ScriptEvent.created_at))
+                    .filter(ScriptEvent.script_id.in_([s.id for s in waiting] or [0]), ScriptEvent.event_type == "Submitted for MO Review").group_by(ScriptEvent.script_id).all()}
+            for s in waiting:
+                at = sent.get(s.id) or s.updated_at or _dt.datetime.utcnow()
+                add("review", s, at, f"{s.sme_name + ' sent' if s.sme_name else 'Sent'} this script for your review.", by=s.sme_name or "")
+    items.sort(key=lambda i: i["at"], reverse=True)
+    return {"items": items[:30]}
 
 # ---- AI providers: what is configured, and a one-call check that each key works (Administrators only)
 
@@ -263,9 +344,10 @@ def ai_status(actor_id: Optional[int] = None, db: Session = Depends(get_db)):
 
 @app.get("/api/llm/usage")
 def get_llm_usage(actor_id: Optional[int] = None, days: int = 0, db: Session = Depends(get_db)):
-    """Token use, time and cost of the model calls, by script, agent and model. days=0 is all time, otherwise the last N days.
+    """Token use, time and cost of the model calls, by script, agent and model. days=0 is all time, otherwise the last N days. Administrators only: it is the tool's spending.
     Every call is counted exactly once: calls that belong to no script are shown on their own 'not linked' row, so the rows add up
     to the totals."""
+    _require_admin(db, actor_id, "view the AI usage and cost")
     import datetime as _dt
     from sqlalchemy import case, func
     from models import APIUsageLog
@@ -411,9 +493,10 @@ def _env_model_override(agent: str) -> bool:
 
 
 @app.get("/api/llm/stats")
-def get_llm_stats(days: int = 0, db: Session = Depends(get_db)):
+def get_llm_stats(days: int = 0, actor_id: Optional[int] = None, db: Session = Depends(get_db)):
     """The statistics page: which models the key can use, which model each agent uses, and what each agent and each stage costs.
     Agents that have not run yet are listed too (with zero calls), so the page shows every agent the tool has."""
+    _require_admin(db, actor_id, "view the AI usage and cost")
     import datetime as _dt
     from sqlalchemy import case, func
     from models import APIUsageLog
@@ -947,6 +1030,7 @@ def list_dashboard_scripts(
             "program_name": prog.name if prog else "Unknown",
             "program_id": prog.id if prog else None,
             "owners": sorted(owners_by_program.get(prog.id, [])) if prog else [],
+            "user_id": s.user_id,
             "sme_name": plain(s.sme_name) or (s.user.name if s.user else None),
             "sme_role": (s.user.role if s.user else role_by_name.get((plain(s.sme_name) or "").lower())),
             "approved_by_role": role_by_name.get((plain(s.approved_by_name) or "").lower()) if s.status == "GTG" else None,
@@ -956,6 +1040,7 @@ def list_dashboard_scripts(
             "approved_by_name": plain(s.approved_by_name) if (s.status == "GTG") else None,
             "cards_count": len(s.cards) if s.cards else 0,
             "cards_planned": _planned_cards(s),
+            "outline_approved": bool(s.outline_approved),
             "last_activity_at": (max([t for t in (s.updated_at, s.created_at, usage_last.get(s.id), event_last.get(s.id)) if t]).isoformat()),
             "approved_by_mo": (s.status == "GTG"),
             "tat_days": _tat_module.tat_days(s.approved_at, kicks.get(mod.id, (None, None))[0]) if s.status == "GTG" and mod else None,
@@ -1495,6 +1580,20 @@ def _apply_memberships(db: Session, user: User, program_ids: List[int], track_id
                 raise HTTPException(status_code=400, detail=f"Choose at least one track in '{p.name}'.")
     user.programs = progs
     user.tracks = list(chosen.values())
+
+def _tell_author(script, event: str, actor_name: str, note: str = "") -> None:
+    """Email / Slack the author that their script was approved or sent back. Only when notify.py has a channel set up; never raises."""
+    try:
+        import notify
+        author = script.user
+        if not author or not author.email:
+            return
+        cls = script.class_entity
+        prog = cls.module.track.program.name if cls and cls.module and cls.module.track and cls.module.track.program else ""
+        notify.notify_author(event, to_email=author.email, class_title=script.custom_class_title or (cls.title if cls else ""), program=prog, actor=actor_name, note=note)
+    except Exception as err:                                   # telling someone must never undo the approval itself
+        print(f"[notify] could not tell the author: {err}")
+
 
 def _script_program_id(script: Script) -> Optional[int]:
     cls = script.class_entity
@@ -2313,10 +2412,54 @@ def get_script_timing(script_id: int, _actor: User = Depends(script_guard(False)
     return tat.script_timing(db, script)
 
 
+# ---- "Was this section helpful?" in the help guide. Answers are counted per section; no name is stored.
+HELP_SECTIONS = ("start", "dashboard", "how", "stage1", "stage2", "stage3", "stage4", "statuses", "review", "download", "alerts", "keys", "problems")
+
+
+class HelpFeedbackBody(BaseModel):
+    section: str
+    helpful: bool
+
+
+@app.post("/api/help/feedback")
+def send_help_feedback(body: HelpFeedbackBody, user_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """Records one answer. Only a signed-in person can send one, which keeps the guide from being flooded by strangers."""
+    _require_actor(db, user_id)
+    if body.section not in HELP_SECTIONS:
+        raise HTTPException(status_code=400, detail="Unknown section of the help guide.")
+    db.add(HelpFeedback(section=body.section, helpful=body.helpful))
+    db.commit()
+    return {"saved": True}
+
+
+@app.get("/api/help/feedback/summary")
+def help_feedback_summary(actor_id: Optional[int] = None, db: Session = Depends(get_db)):
+    """How many people found each section helpful, and how many did not. Administrators only. The sections where "No" is most common come first."""
+    _require_admin(db, actor_id, "see the help guide feedback")
+    counts = {sec: {"section": sec, "yes": 0, "no": 0} for sec in HELP_SECTIONS}
+    for sec, helpful, n in db.query(HelpFeedback.section, HelpFeedback.helpful, func.count(HelpFeedback.id)).group_by(HelpFeedback.section, HelpFeedback.helpful).all():
+        if sec in counts:
+            counts[sec]["yes" if helpful else "no"] = n
+    rows = []
+    for row in counts.values():
+        total = row["yes"] + row["no"]
+        rows.append({**row, "total": total, "no_share": round(row["no"] * 100 / total) if total else None})
+    rows.sort(key=lambda r: (-(r["no_share"] or 0), -r["total"], r["section"]))
+    return {"sections": rows, "total_answers": sum(r["total"] for r in rows)}
+
+
+# The walkthroughs were introduced on this date. Only people who joined on or after it see them.
+TOURS_FOR_NEW_MEMBERS_FROM = datetime.datetime(2026, 12, 11)
+ALL_TOUR_KEYS = ("generator", "dashboard", "outline", "script")
+
+
 @app.get("/api/tours/seen")
 def get_tours_seen(user_id: Optional[int] = None, db: Session = Depends(get_db)):
     """The walkthroughs this person has already finished, from the activity log, so a walkthrough shows once for every person on whatever browser they use."""
     actor = _require_actor(db, user_id)
+    # The walkthroughs are for new members. Anyone who joined before they were introduced already uses the tool, so they are treated as having seen every one.
+    if actor.created_at and actor.created_at < TOURS_FOR_NEW_MEMBERS_FROM:
+        return {"seen": list(ALL_TOUR_KEYS)}
     import tat
     mine = tat._plain(actor.name)
     seen = []
@@ -3406,6 +3549,39 @@ def _outline_checks(script, outline_data):
                          required_topics=_opening_kit_topics(script), min_animations=min_animations_for(_track_name(script)),
                          beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio,
                          upcoming=_continuity_context(script, object_session(script))["upcoming"] if object_session(script) is not None else None)
+
+class OutlineBalanceBody(BaseModel):
+    undo: bool = False
+
+
+@app.post("/api/scripts/{script_id}/outline/balance")
+def balance_outline_minutes(script_id: int, body: OutlineBalanceBody, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+    """Spreads the minutes the outline is short of (or over) across its cards, so it adds up to the class length. No AI is called. The minutes it had before are kept, so Undo puts them back exactly."""
+    script = db.query(Script).filter(Script.id == script_id).first()
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    try:
+        outline = json.loads(script.outline_json) if script.outline_json else None
+    except ValueError:
+        outline = None
+    if not (isinstance(outline, dict) and outline.get("sections")):
+        raise HTTPException(status_code=409, detail="There is no outline to balance yet.")
+    cards = [c for s in outline.get("sections", []) or [] for c in s.get("cards", []) or []]
+    if body.undo:
+        before = outline.pop("_minutes_before_balance", None)
+        if not before or len(before) != len(cards):
+            raise HTTPException(status_code=409, detail="There is nothing to undo.")
+        for c, secs in zip(cards, before):
+            c["duration_sec"] = secs
+    else:
+        if "_minutes_before_balance" not in outline:                 # a second balance keeps the first snapshot, so Undo returns to the outline as it was before balancing
+            outline["_minutes_before_balance"] = [int(c.get("duration_sec") or 0) for c in cards]
+        _rebalance_total(outline, int(script.duration_minutes), pinned=[])
+    script.outline_json = json.dumps(outline)
+    _refresh_saved_plan(script)
+    db.commit()
+    return {"ok": True, "can_undo": bool(outline.get("_minutes_before_balance")), "time_check": _script_time_check(db, script)}
+
 
 @app.post("/api/scripts/{script_id}/outline/repair", response_model=OutlineResponse)
 def repair_script_outline(script_id: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
@@ -5907,6 +6083,7 @@ def request_script_changes(script_id: int, body: RequestChangesBody, user_id: Op
     log_activity(db, user_name=user.name, user_role="mo", action_type="Changes Requested",
                  description=f"Did not approve script #{script.id} for '{cls.title if cls else 'Script'}' and sent it back to the author. Reason: {reason[:300]}")
     db.commit()
+    _tell_author(script, "changes", user.name, reason)
     return {"status": script.status, "script_id": script.id, "revision_note": script.revision_note}
 
 
@@ -5955,6 +6132,7 @@ def approve_script_gtg(script_id: int, user_id: Optional[int] = None, db: Sessio
         action_type="Official GTG Sign-Off",
         description=f"Approved script #{script.id} for '{cls_title}' with official GTG sign-off and archived memory ledger snapshot"
     )
+    _tell_author(script, "approved", script.approved_by_name or "")
 
     # The record the next class reads: built from this approved script itself (its cards, its outline), never from a stand-in
     from agents.class_memory import build_class_memory
@@ -6191,6 +6369,7 @@ def _build_script_detail(script_id: int, db: Session):
         class_title=_effective_title(script),
         module_name=mod.name,
         track_name=mod.track.name if (mod and mod.track) else "Standard",
+        program_id=prog.id,
         program_name=prog.name,
         status=script.status,
         shareable_uuid=script.shareable_uuid,
@@ -8180,7 +8359,7 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
     <title>{esc(detail.class_title)} - Scaler Masterclass Lecture Script</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <style>
         :root {{
@@ -8203,7 +8382,7 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
         body {{
             background: var(--bg-main);
             color: var(--text-primary);
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             line-height: 1.65;
             padding-bottom: 80px;
         }}
@@ -8670,7 +8849,7 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             }});
         }});
         // The diagram library comes from a CDN; the page still works (without diagrams) if it does not load.
-        if (window.mermaid) {{ mermaid.initialize({{ startOnLoad: true, theme: 'dark', securityLevel: 'strict', themeVariables: {{ fontSize: '18px' }}, flowchart: {{ useMaxWidth: true, nodeSpacing: 50, rankSpacing: 60, padding: 16 }} }}); }}
+        if (window.mermaid) {{ mermaid.initialize({{ startOnLoad: true, theme: 'dark', securityLevel: 'strict', themeVariables: {{ fontSize: '18px', fontFamily: "'Plus Jakarta Sans', sans-serif" }}, flowchart: {{ useMaxWidth: true, nodeSpacing: 50, rankSpacing: 60, padding: 16 }} }}); }}
         // Full screen. A browser only allows it after a click or a key press, so the page offers a button, a banner and the F key.
         (function () {{
             var root = document.documentElement;
@@ -8730,8 +8909,9 @@ def _render_not_found_html(shareable_uuid: str, message: Optional[str] = None) -
 <head>
     <meta charset="UTF-8">
     <title>Link unavailable - Scaler Lecture Studio</title>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600&display=swap" rel="stylesheet">
     <style>
-        body {{ background: #0a0e17; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }}
+        body {{ background: #0a0e17; color: #f8fafc; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }}
         .card {{ background: #111827; border: 1px solid #1f293d; padding: 40px; border-radius: 12px; max-width: 480px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }}
         h1 {{ font-size: 1.6rem; color: #38bdf8; margin-bottom: 12px; }}
         p {{ color: #94a3b8; font-size: 0.95rem; margin-bottom: 24px; line-height: 1.5; }}
