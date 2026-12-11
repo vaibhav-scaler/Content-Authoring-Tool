@@ -11,6 +11,7 @@ class ProgramOut(BaseModel):
     name: str
     slug: str
     description: Optional[str] = None
+    owners: List[str] = []                      # the Module Owners who review this program's scripts
 
     class Config:
         from_attributes = True
@@ -315,6 +316,7 @@ class ScriptDetailResponse(BaseModel):
     class_title: str
     module_name: str
     track_name: Optional[str] = None
+    program_id: Optional[int] = None         # which program the script belongs to, so the page can keep the address and breadcrumb right
     program_name: str
     status: str # "Not Started", "Script WIP", "SME Review", "MO Approval", "GTG"
     shareable_uuid: str

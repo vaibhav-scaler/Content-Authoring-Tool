@@ -7,7 +7,7 @@
   var STYLE_ID = "code-trace-style";
   var CSS = [
     ".ct{--ct-bg:#f8fafc;--ct-fg:#0f172a;--ct-muted:#64748b;--ct-line:#e2e8f0;--ct-on:#fde68a;--ct-onfg:#78350f;--ct-accent:#2563eb;--ct-chg:#bbf7d0;--ct-out:#0f172a;--ct-outfg:#e2e8f0;",
-    "border:1px solid var(--ct-line);border-radius:10px;background:var(--ct-bg);color:var(--ct-fg);margin:12px 0;font-family:system-ui,sans-serif;overflow:hidden}",
+    "border:1px solid var(--ct-line);border-radius:10px;background:var(--ct-bg);color:var(--ct-fg);margin:12px 0;font-family:'Plus Jakarta Sans',system-ui,sans-serif;overflow:hidden}",
     "@media (prefers-color-scheme: dark){.ct{--ct-bg:#0b1220;--ct-fg:#e2e8f0;--ct-muted:#94a3b8;--ct-line:#1e293b;--ct-on:#854d0e;--ct-onfg:#fef9c3;--ct-accent:#38bdf8;--ct-chg:#166534;--ct-out:#020617}}",
     ".ct-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--ct-line)}",
     ".ct-title{font-weight:700;font-size:.9rem;margin-right:auto}",

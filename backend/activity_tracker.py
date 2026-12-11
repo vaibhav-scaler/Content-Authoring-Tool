@@ -26,6 +26,7 @@ ROUTES = [
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline$", "Outline Generated", "Generated the outline for '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/action$", "Outline Updated", "Changed or approved the outline for '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/repair$", "Outline Updated", "Fixed the outline checks for '{name}' by rule", "script", None),
+    ("POST", r"^/api/scripts/(?P<id>\d+)/outline/balance$", "Outline Updated", "Balanced the card minutes of the outline for '{name}' (or undid it)", "script", None),
     ("PUT", r"^/api/scripts/(?P<id>\d+)/settings$", "Settings Updated", "Changed the script settings of '{name}'", "script", None),
     ("POST", r"^/api/scripts/(?P<id>\d+)/outline/cards$", "Outline Updated", "Added a card to the outline of '{name}'", "script", None),
     ("DELETE", r"^/api/scripts/(?P<id>\d+)/outline/cards/\d+$", "Outline Updated", "Deleted a card from the outline of '{name}'", "script", None),

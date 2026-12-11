@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Help guide | Script Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f3f5f9; --paper:#ffffff; --line:#e4e8f0; --ink:#0f172a; --soft:#3f4d63; --quiet:#5b6880; --brand:#2f3bf0; --brand-soft:#eef0ff; --ok:#15803d; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-size: 16px; line-height: 1.7; -webkit-font-smoothing: antialiased; }
+
+  header { position: sticky; top: 0; z-index: 10; background: var(--paper); border-bottom: 2px solid var(--brand); padding: 14px 28px; display: flex; justify-content: space-between; align-items: center; }
+  header .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1rem; }
+  header .brand i { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); display: inline-block; }
+  header a.back { color: var(--brand); font-weight: 600; text-decoration: none; font-size: .95rem; }
+  header a.back:hover { text-decoration: underline; }
+
+  .sheet { max-width: 1080px; margin: 32px auto 64px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; display: grid; grid-template-columns: 236px 1fr; overflow: hidden; }
+  aside { border-right: 1px solid var(--line); padding: 36px 22px; background: #fbfcfe; }
+  aside nav { position: sticky; top: 84px; }
+  aside .label { margin: 0 0 12px; font-size: .72rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--quiet); }
+  aside a { display: block; padding: 7px 10px; margin: 0 -10px; border-radius: 8px; color: var(--soft); text-decoration: none; font-size: .92rem; font-weight: 500; }
+  aside a.sub { padding-left: 24px; font-size: .86rem; color: var(--quiet); }
+  aside a:hover { background: var(--brand-soft); color: var(--brand); }
+  aside a.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+
+  article { padding: 48px 56px 40px; min-width: 0; }
+  .hero { padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+  .eyebrow { font-size: .78rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--brand); margin: 0 0 10px; }
+  h1 { font-size: 2.2rem; line-height: 1.15; margin: 0 0 14px; letter-spacing: -.02em; }
+  .lead { color: var(--soft); font-size: 1.1rem; margin: 0; max-width: 62ch; }
+  .for { margin: 16px 0 0; font-size: .95rem; color: var(--quiet); max-width: 62ch; }
+
+  .map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 26px 0 4px; }
+  .map a { display: flex; gap: 12px; align-items: flex-start; padding: 14px 14px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); background: var(--paper); }
+  .map a:hover { border-color: var(--brand); }
+  .map b { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; font-size: .85rem; }
+  .map span { font-weight: 600; font-size: .92rem; line-height: 1.35; padding-top: 3px; }
+
+  section { padding: 34px 0 6px; border-top: 1px solid var(--line); margin-top: 34px; scroll-margin-top: 84px; }
+  section:first-of-type { margin-top: 0; border-top: 0; }
+  .step { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+  .step .num { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: .95rem; }
+  h2 { font-size: 1.4rem; margin: 0; letter-spacing: -.01em; }
+  h2.plain { margin: 0 0 8px; }
+  h3 { font-size: 1.02rem; margin: 26px 0 6px; color: var(--ink); }
+  p { margin: 10px 0; color: var(--soft); max-width: 68ch; }
+  ul, ol { margin: 10px 0 0; padding-left: 22px; max-width: 68ch; color: var(--soft); }
+  li { margin: 8px 0; }
+  li::marker { color: var(--quiet); }
+  b, strong { color: var(--ink); font-weight: 600; }
+  kbd { font: inherit; font-size: .84em; font-weight: 600; padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--paper); color: var(--ink); }
+  a { color: var(--brand); }
+  a:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 4px; }
+
+  .note { margin: 18px 0 0; padding: 14px 16px; background: var(--brand-soft); border-radius: 10px; font-size: .95rem; max-width: 68ch; color: var(--soft); }
+  .note b { color: var(--ink); }
+
+  figure { margin: 22px 0 8px; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  figcaption { margin-top: 10px; font-size: .88rem; color: var(--quiet); }
+
+  table { width: 100%; border-collapse: separate; border-spacing: 0; margin: 16px 0 0; font-size: .94rem; max-width: 68ch; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: .74rem; text-transform: uppercase; letter-spacing: .07em; color: var(--quiet); font-weight: 700; background: #fbfcfe; }
+  td { color: var(--soft); }
+  td:first-child { white-space: nowrap; color: var(--ink); font-weight: 600; }
+
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .8rem; font-weight: 600; background: var(--brand-soft); color: var(--brand); }
+  .pill.ok { background: #ecfdf3; color: var(--ok); }
+  .pill.warn { background: #fff7ed; color: var(--warn); }
+
+  footer { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--quiet); font-size: .9rem; }
+
+  .glossary { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 14px 0 0; max-width: 68ch; }
+  .glossary > div { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .glossary dt { font-weight: 700; color: var(--ink); }
+  .glossary dd { margin: 4px 0 0; color: var(--soft); font-size: .94rem; line-height: 1.6; }
+  .helpful { margin: 26px 0 0; padding-top: 14px; border-top: 1px dashed var(--line); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: .92rem; color: var(--quiet); }
+  .helpful .q { font-weight: 600; color: var(--soft); }
+  .helpful button { font: inherit; font-size: .88rem; font-weight: 600; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .helpful button:hover { border-color: var(--brand); color: var(--brand); }
+  .helpful button[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+  .helpful .thanks { color: var(--ok); font-weight: 600; }
+  .to-top { position: fixed; right: 24px; bottom: 24px; z-index: 20; padding: 10px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--brand); font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(15,23,42,.08); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .to-top.show { opacity: 1; pointer-events: auto; }
+  .to-top:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+  @media (max-width: 900px) {
+    .glossary { grid-template-columns: 1fr; }
+    .sheet { display: block; margin: 0; border: 0; border-radius: 0; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); padding: 16px 20px; }
+    aside nav { position: static; display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; }
+    aside .label { width: 100%; margin-bottom: 4px; }
+    aside a { margin: 0; padding: 5px 10px; }
+    aside a.sub { padding-left: 10px; }
+    article { padding: 28px 22px; }
+    h1 { font-size: 1.7rem; }
+    .map { grid-template-columns: 1fr; }
+    table { display: block; overflow-x: auto; }
+  }
+  @media print { header, aside { display: none; } header { position: static; } body { background: #fff; } .sheet { border: 0; display: block; margin: 0; } article { padding: 0; } section, figure, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i aria-hidden="true"></i>Script Studio &middot; Help guide</div>
+  <a class="back" href="/">Back to Script Studio</a>
+</header>
+<div class="sheet">
+<aside><nav aria-label="On this page"><p class="label">On this page</p>
+  <a href="#start">Getting started</a>
+  <a href="#signin-problems" class="sub">If you cannot sign in</a>
+  <a href="#dashboard">My Enrolled Programs</a>
+  <a href="#how">How script generation works</a>
+  <a href="#stage1" class="sub">1. Class details</a>
+  <a href="#stage2" class="sub">2. Outline review</a>
+  <a href="#stage3" class="sub">3. Script draft</a>
+  <a href="#stage4" class="sub">4. AI and SME review</a>
+  <a href="#statuses">What the statuses mean</a>
+  <a href="#review">Review and approval</a>
+  <a href="#download">Downloading and printing</a>
+  <a href="#alerts">Notifications</a>
+  <a href="#keys">Keyboard shortcuts</a>
+  <a href="#problems">Troubleshooting</a>
+  <a href="#glossary">Glossary</a>
+</nav></aside>
+
+<article>
+  <div class="hero">
+    <p class="eyebrow">Help guide for authors</p>
+    <h1>Write, review and approve class scripts</h1>
+    <p class="lead">Script Studio helps you create a high-quality class script step by step, with the AI doing the drafting and you making the decisions. Following it closely helps you write a strong script the first time and helps scripts reach approval sooner.</p>
+    <p class="for">Authors are the subject-matter experts (SMEs) who write the scripts. Module Owners have their own page, described in <a href="#review">Review and approval</a>.</p>
+    <div class="map" aria-label="The six stages at a glance">
+      <a href="#stage1"><b>1</b><span>Class details</span></a>
+      <a href="#stage2"><b>2</b><span>Outline review</span></a>
+      <a href="#stage3"><b>3</b><span>Script draft</span></a>
+      <a href="#stage4"><b>4</b><span>AI and SME review</span></a>
+      <a href="#review"><b>5</b><span>Module Owner review</span></a>
+      <a href="#review"><b>6</b><span>Approved</span></a>
+    </div>
+  </div>
+
+  <section id="start">
+    <div class="step"><span class="num">1</span><h2>Getting started</h2></div>
+    <p>Sign in with your Scaler work email address.</p>
+    <figure>
+      <img src="help-images/signin.png" alt="The sign-in page with a work email field and a Continue button" loading="lazy">
+      <figcaption>The sign-in page. Enter your work email and select Continue.</figcaption>
+    </figure>
+    <ol>
+      <li>Enter your work email in the sign-in field.</li>
+      <li>Select <b>Continue</b>.</li>
+      <li>You land on <b>My Enrolled Programs</b>, which lists the programs you are enrolled in.</li>
+    </ol>
+    <div class="note"><b>Signed out after a break?</b> Script Studio signs you out after a period of inactivity to keep your account secure. Sign in again to return to the page you were on.</div>
+
+    <h3 id="signin-problems">If you cannot sign in</h3>
+    <p>If Script Studio does not recognise your address, it shows "We could not find an account for" followed by your address. There are two common causes:</p>
+    <ul>
+      <li><b>The address is mistyped.</b> Check the spelling and the domain, which should be <b>scaler.com</b>.</li>
+      <li><b>You do not have access yet.</b> An administrator adds you to your programs. Select <b>Contact admin</b> on the sign-in page to ask for access.</li>
+    </ul>
+    <figure>
+      <img src="help-images/no-access.png" alt="The sign-in page showing the message that no account was found for the email address, with Contact admin below" loading="lazy">
+      <figcaption>The message shown for an address without access.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="start"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="dashboard">
+    <div class="step"><span class="num">2</span><h2>My Enrolled Programs</h2></div>
+    <p>This is your home page. It shows your programs and the scripts that need your attention.</p>
+    <figure>
+      <img src="help-images/dashboard.png" alt="The dashboard, with summary tiles at the top, the Continue card, and a card for each program" loading="lazy">
+      <figcaption>Summary tiles, the Continue where you left off card, and a card for each program.</figcaption>
+    </figure>
+    <ul>
+      <li><b>Summary tiles</b> show counts, such as Pending review and Changes requested. Select a tile to list those scripts.</li>
+      <li><b>Continue where you left off</b> shows the script you worked on most recently and its next step. Select <b>Continue</b> to open it.</li>
+      <li><b>Program cards</b> show how many scripts are approved and who reviews them. Programs that need your action appear first, with an orange dot. Select <b>Open</b> to enter a program.</li>
+      <li><b>Last updated</b> shows when the figures were refreshed. Select <b>Refresh</b> to update them now.</li>
+    </ul>
+
+    <h3>Working with a list</h3>
+    <p>Select a tile to open its list. You can then sort, filter or export it.</p>
+    <figure>
+      <img src="help-images/dashboard-list.png" alt="The list of scripts waiting for review, with sort and program filters" loading="lazy">
+      <figcaption>A list open below the tiles.</figcaption>
+    </figure>
+    <ul>
+      <li><b>Open</b> on a row opens that script.</li>
+      <li><b>Sort by</b> orders the list by most recently edited, oldest first, program or class name.</li>
+      <li><b>Program</b> limits the list to one program.</li>
+      <li><b>Export CSV</b> downloads the list as a spreadsheet, for example for a status report.</li>
+      <li><b>Close</b> hides the list and returns you to the program cards.</li>
+    </ul>
+
+    <h3>Account menu</h3>
+    <p>Select your name at the top right to open the account menu. It contains <b>Help guide</b>, <b>Restart the tour</b> (authors only), <b>Dark theme</b> and <b>Sign out</b>.</p>
+    <figure>
+      <img src="help-images/account-menu.png" alt="The account menu showing Help guide, Restart the tour, Dark theme and Sign out" loading="lazy">
+      <figcaption>The account menu.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="dashboard"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="how">
+    <div class="step"><span class="num">3</span><h2>How script generation works</h2></div>
+    <p>Each script moves through six stages. The stage names appear at the top of the <b>Create script</b> page, so you always know where you are.</p>
+    <table>
+      <thead><tr><th>Stage</th><th>What happens</th><th>What you do</th></tr></thead>
+      <tbody>
+        <tr><td>1. Class details</td><td>You describe the class.</td><td>Choose the track, module and class, and list the agenda.</td></tr>
+        <tr><td>2. Outline review</td><td>Script Studio drafts a lesson outline, one card at a time.</td><td>Check every card, make any changes, and approve the outline.</td></tr>
+        <tr><td>3. Script draft</td><td>The cards are written from the approved outline.</td><td>Edit the cards, add visuals, code and quizzes, and request changes where needed.</td></tr>
+        <tr><td>4. AI and SME review</td><td>The AI reviews the script and reports its findings.</td><td>Resolve the findings, then submit the script to the Module Owner.</td></tr>
+        <tr><td>5. Module Owner review</td><td>The Module Owner reads the script.</td><td>Wait for a decision.</td></tr>
+        <tr><td>6. Approved</td><td>The script is approved and marked Good To Go.</td><td>Nothing, unless you edit it. An edit withdraws the approval.</td></tr>
+      </tbody>
+    </table>
+    <p>Your scripts are listed under the <b>Scripts</b> tab of each program, with their status and progress.</p>
+    <figure>
+      <img src="help-images/scripts-table.png" alt="The Scripts tab for a program, listing each script with its status" loading="lazy">
+      <figcaption>The Scripts tab. Open a script, or select Submit to MO when it is ready.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="how"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="stage1">
+    <div class="step"><span class="num">4</span><h2>Stage 1: Class details</h2></div>
+    <p>Start a script from the <b>Create script</b> tab. Complete the <b>Create a class script</b> form, then select <b>Generate lesson outline</b>.</p>
+    <figure>
+      <img src="help-images/create-form.png" alt="The Create a class script form, with the class, content and settings sections" loading="lazy">
+      <figcaption>The Create a class script form.</figcaption>
+    </figure>
+    <h3>Fields</h3>
+    <ul>
+      <li><b>Track, module and class</b> (required). Choose them in order. The class determines which classes come before and after it, so the script follows on from the right point.</li>
+      <li><b>Agenda items</b> (required). Enter one topic per line. The outline is built from these, so list everything the class must teach.</li>
+      <li><b>Learning outcomes</b> (optional). If the Module Owner has written them, they are filled in for you.</li>
+      <li><b>Class duration</b> (required). It sets the number of cards, at about one card for every five to six minutes.</li>
+      <li><b>Previous class script</b> (optional). Upload a text or Markdown file only if the Module Owner has not attached one.</li>
+      <li><b>Difficulty mix</b> and <b>Code share</b>. Set both sliders yourself. They start unset.</li>
+      <li><b>Reference material</b> (optional). Paste links, API documentation or notes for the script to use. Anything mandatory belongs here, and the AI works from it.</li>
+    </ul>
+    <div class="note"><b>Other settings.</b> You can change the programming language, quiz types, running example and style at any time in <b>Script settings</b>.</div>
+    <div class="helpful" data-feedback="stage1"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="stage2">
+    <div class="step"><span class="num">5</span><h2>Stage 2: Outline review</h2></div>
+    <p>After you generate the lesson outline, check it before any script is written. The outline is a draft, and you approve it.</p>
+    <figure>
+      <img src="help-images/outline.png" alt="The Outline review step, with Script settings, Add extra card, Regenerate outline and Approve outline and write script buttons, and the checkbox to confirm you have read every card" loading="lazy">
+      <figcaption>The Outline review controls. The cards appear below them once the outline is generated.</figcaption>
+    </figure>
+    <ul>
+      <li><b>Review every card.</b> Each card shows its type, its duration and the agenda item it covers.</li>
+      <li><b>Change a card.</b> Edit it, or ask <b>AI Chat Assist</b> to change it. Delete any card that does not belong.</li>
+      <li><b>Add extra card</b> adds a card the outline is missing.</li>
+      <li><b>Regenerate outline</b> creates a new draft. Use it only when the whole outline needs replacing, because it replaces the current draft.</li>
+      <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
+    </ul>
+    <p>When you have checked every card, tick <b>I have read every card and checked the outline myself</b>, then select <b>Approve outline &amp; write script</b>. No script is written until you approve the outline.</p>
+    <div class="helpful" data-feedback="stage2"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="stage3">
+    <div class="step"><span class="num">6</span><h2>Stage 3: Script draft</h2></div>
+    <p>After you approve the outline, the cards are written. Each card shows its title, its duration and its spoken text, in order.</p>
+    <figure>
+      <img src="help-images/script-cards.png" alt="A script open for reading, with its cards in order and the Print / Save PDF button" loading="lazy">
+      <figcaption>A script with its cards in order.</figcaption>
+    </figure>
+    <h3>Working with a card</h3>
+    <ul>
+      <li><b>Edit the text</b> of any card directly.</li>
+      <li><b>Request changes</b> with <b>AI Chat Assist</b>, for example to shorten a card or add an example.</li>
+      <li><b>Visuals, code and quizzes</b> appear inside the card where they belong.</li>
+      <li><b>Stage directions</b> are short italic notes that tell the presenter how to deliver the card.</li>
+    </ul>
+    <h3>The buttons at the top of the script</h3>
+    <ul>
+      <li><b>Submit to MO</b> sends the script to the Module Owner. Use it once the AI review is done.</li>
+      <li><b>Download</b> saves the script in a format you choose. See <a href="#download">Downloading and printing</a>.</li>
+      <li><b>Needs from the SME</b> lists the facts only you can supply, such as your name and role, that the script is waiting for.</li>
+      <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
+      <li><b>Share link</b> copies a link to the script.</li>
+    </ul>
+    <div class="note"><b>New to Script Studio?</b> Select <b>Restart the tour</b> in the account menu for a short walkthrough of the <b>Create script</b> page. This option is available to authors only.</div>
+    <div class="helpful" data-feedback="stage3"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="stage4">
+    <div class="step"><span class="num">7</span><h2>Stage 4: AI and SME review</h2></div>
+    <p>The AI review checks the script before the Module Owner sees it. Select <b>Run AI review</b> to start it. The status shows <span class="pill">Not run yet</span> until you do, and <span class="pill ok">Passed</span> or a score such as 9.6/10 once it finishes.</p>
+    <ul>
+      <li><b>Read the findings.</b> A finding can be a reference to check, or a point that needs fixing.</li>
+      <li><b>Accept or remove each finding.</b> Use <b>Accept all</b> only when you have checked every one.</li>
+      <li><b>Confirm the facts that only you can check</b>, using <b>Needs from the SME</b>.</li>
+      <li><b>Submit the script</b> with <b>Submit to MO</b> when the review is clear.</li>
+    </ul>
+    <p>Classes that use code also show a <b>Before the class: mandatory setup</b> checklist. List the tools, their versions, how to check each one works, and a source link for each.</p>
+    <div class="helpful" data-feedback="stage4"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="statuses">
+    <div class="step"><span class="num">8</span><h2>What the statuses mean</h2></div>
+    <p>Each script has one status, shown in the lists. Use this table to decide your next step.</p>
+    <table>
+      <thead><tr><th>Status</th><th>What it means</th><th>Your next step</th></tr></thead>
+      <tbody>
+        <tr><td>Draft</td><td>The script is still being written (stages 1 to 3).</td><td>Finish it, then complete the AI and SME review.</td></tr>
+        <tr><td>SME review</td><td>The AI review has run, and the script is with you for a final check (stage 4).</td><td>Resolve the findings, then submit the script to the Module Owner.</td></tr>
+        <tr><td>Pending review</td><td>The script has been submitted, and the Module Owner is reading it.</td><td>Wait for a decision. Nothing needs to change.</td></tr>
+        <tr><td>Changes requested</td><td>The Module Owner returned the script with a note.</td><td>Read the note, make the changes, and submit the script again.</td></tr>
+        <tr><td>Approved</td><td>The Module Owner approved the script. It is marked Good To Go.</td><td>Nothing. An edit withdraws the approval.</td></tr>
+      </tbody>
+    </table>
+    <figure>
+      <img src="help-images/list-changes.png" alt="The list of scripts with changes requested, each with its status" loading="lazy">
+      <figcaption>Scripts with changes requested. Each row shows the status and the date of the last edit.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="statuses"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="review">
+    <div class="step"><span class="num">9</span><h2>Review and approval</h2></div>
+    <p>After you submit a script, the Module Owner reviews it. The Module Owner either approves it, which marks it Good To Go, or returns it to you with a note.</p>
+
+    <h3>For authors</h3>
+    <ul>
+      <li><b>If a script is returned,</b> it appears under Changes requested with the reviewer's note. Make the changes and submit it again.</li>
+      <li><b>If you edit an approved script,</b> the approval is withdrawn, and the script must be reviewed again.</li>
+    </ul>
+
+    <h3>For Module Owners</h3>
+    <p>In the <b>Module Owner Dashboard</b>, open the <b>Review queue</b> tab. Submitted scripts are listed there, oldest first. Select <b>Approve</b> to approve a script, or <b>Not approved</b> to return it. To approve from inside a script, select <b>Approve GTG</b>.</p>
+    <figure>
+      <img src="help-images/mo-review-queue.png" alt="The Module Owner review queue, with Approve and Not approved buttons beside each script" loading="lazy">
+      <figcaption>The review queue. Each script shows how long it has waited and its AI review result.</figcaption>
+    </figure>
+    <p>When you select <b>Not approved</b>, write what must change, then select <b>Send back to author</b>. The script returns to its author as a draft, with your note.</p>
+    <figure>
+      <img src="help-images/mo-send-back.png" alt="The Not approved dialog, asking for the changes to be written, with Send back to author" loading="lazy">
+      <figcaption>The send-back dialog. The author sees your note.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="review"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="download">
+    <div class="step"><span class="num">10</span><h2>Downloading and printing</h2></div>
+    <p>Select <b>Download</b> on the script page and choose the format you need. The menu lists only the formats that suit the script.</p>
+    <figure>
+      <img src="help-images/download-menu.png" alt="The script page with the Download menu open, listing PDF, Word, Web page, Markdown, plain text and code formats" loading="lazy">
+      <figcaption>The Download menu on a script.</figcaption>
+    </figure>
+    <table>
+      <thead><tr><th>Format</th><th>Best for</th><th>What it includes</th></tr></thead>
+      <tbody>
+        <tr><td>PDF</td><td>Reading, printing and sharing</td><td>Cards, diagrams, code and quizzes, in a clean layout.</td></tr>
+        <tr><td>Word</td><td>Editing in Microsoft Word</td><td>Cards, diagrams, code and quizzes.</td></tr>
+        <tr><td>Web page</td><td>Viewing in a browser, with everything working</td><td>Everything, including animations, which play in the page.</td></tr>
+        <tr><td>Markdown</td><td>Developers and documentation tools</td><td>Text, with diagrams written as code.</td></tr>
+        <tr><td>Plain text</td><td>A teleprompter or a simple editor</td><td>The class title, context and duration, the setup checklist, and the text of each card, with no formatting.</td></tr>
+        <tr><td>Code only</td><td>Running the lesson's code</td><td>The code examples. Shown only when the script has code.</td></tr>
+        <tr><td>Jupyter / Colab notebook</td><td>Running code in a notebook</td><td>The script as a notebook. Shown only for data science and AI programs.</td></tr>
+      </tbody>
+    </table>
+    <h3>Print or save as PDF</h3>
+    <p>To print a script, or save a copy as a PDF through your browser, open it and select <b>Print / Save PDF</b>. Use the Download menu when you need an editable or code format.</p>
+    <figure>
+      <img src="help-images/review-window.png" alt="The script review window, with Print / Save PDF and Approve GTG buttons" loading="lazy">
+      <figcaption>The script window. Print / Save PDF is at the top.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="download"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="alerts">
+    <div class="step"><span class="num">11</span><h2>Notifications</h2></div>
+    <p>The bell at the top right lists recent approvals and requests for changes. Select an item to open that script.</p>
+    <figure>
+      <img src="help-images/notifications.png" alt="The notifications panel listing recent approvals and change requests" loading="lazy">
+      <figcaption>The notifications panel.</figcaption>
+    </figure>
+    <p>If your team has turned on email or Slack alerts, you also receive a message when a script is approved or returned.</p>
+    <div class="helpful" data-feedback="alerts"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="keys">
+    <div class="step"><span class="num">12</span><h2>Keyboard shortcuts</h2></div>
+    <ul>
+      <li><kbd>&larr;</kbd> and <kbd>&rarr;</kbd> move between the summary tiles.</li>
+      <li><kbd>&darr;</kbd> moves into the list or the program cards. <kbd>&uarr;</kbd> moves back up.</li>
+      <li><kbd>Enter</kbd> selects a tile. Press it again to open the first script in the list.</li>
+      <li><kbd>Esc</kbd> closes the notifications and the account menu.</li>
+    </ul>
+    <figure>
+      <img src="help-images/keyboard-focus.png" alt="A summary tile with a visible focus ring after pressing Tab" loading="lazy">
+      <figcaption>The focused item has a blue outline, so you can see where you are.</figcaption>
+    </figure>
+    <div class="helpful" data-feedback="keys"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="problems">
+    <div class="step"><span class="num">13</span><h2>Troubleshooting</h2></div>
+    <p>Most problems clear up on their own. The common cases are below.</p>
+    <ul>
+      <li><b>A bar says the server cannot be reached.</b> Your connection, or the server, is temporarily unavailable. Script Studio keeps trying to reconnect, and the bar disappears when the connection returns.</li>
+    </ul>
+    <figure>
+      <img src="help-images/connection-bar.png" alt="The yellow bar that says Can't reach the server and offers Retry now" loading="lazy">
+      <figcaption>The connection bar.</figcaption>
+    </figure>
+    <ul>
+      <li><b>"The AI is busy."</b> Many requests are being handled at once. Wait a few seconds, then select <b>Retry</b>.</li>
+    </ul>
+    <figure>
+      <img src="help-images/ai-busy.png" alt="A message saying the AI is busy, with Retry and Dismiss buttons" loading="lazy">
+      <figcaption>The AI message.</figcaption>
+    </figure>
+    <ul>
+      <li><b>An error with a reference code,</b> such as 7f7fc9d1. Send the code to your administrator so they can find the cause.</li>
+      <li><b>The page looks out of date.</b> Press <kbd>Ctrl</kbd> or <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> to reload it.</li>
+    </ul>
+    <p>If none of these help, select <b>Contact admin</b> on the sign-in page.</p>
+    <div class="helpful" data-feedback="problems"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
+  </section>
+
+  <section id="glossary">
+    <div class="step"><span class="num">14</span><h2>Glossary</h2></div>
+    <p>The terms below appear across Script Studio and in this guide.</p>
+    <dl class="glossary">
+      <div><dt>SME (subject-matter expert)</dt><dd>The author who writes the script. In the stage names, SME means you.</dd></div>
+      <div><dt>Module Owner (MO)</dt><dd>The person who reviews and approves scripts for a program.</dd></div>
+      <div><dt>Good To Go (GTG)</dt><dd>The mark a script receives when the Module Owner approves it. Editing an approved script withdraws the mark.</dd></div>
+      <div><dt>Submit to MO</dt><dd>Sends the script to the Module Owner for review. Use it when the AI review is complete and the script is ready.</dd></div>
+      <div><dt>Outline</dt><dd>The lesson plan created from your class details. It lists every card, with its type, duration and agenda item. You approve it before any script is written.</dd></div>
+      <div><dt>Card</dt><dd>One part of the script, with a title, a duration and spoken text. A card can also hold visuals, code and quizzes.</dd></div>
+      <div><dt>Stage directions</dt><dd>Short italic notes inside a card that tell the presenter how to deliver it.</dd></div>
+      <div><dt>Agenda item</dt><dd>A topic the class must cover. The outline is built from the agenda items you enter.</dd></div>
+      <div><dt>Track, module and class</dt><dd>The levels of a program, from broadest to most specific. You choose them in that order in Stage 1.</dd></div>
+      <div><dt>AI review</dt><dd>The automatic check that reports findings on the script. Run it from Stage 4, and resolve each finding before you submit.</dd></div>
+      <div><dt>Needs from the SME</dt><dd>The list of facts that only you can supply, such as your name and role. The script waits for them.</dd></div>
+      <div><dt>AI Chat Assist</dt><dd>The chat that changes a card or the outline when you describe the change.</dd></div>
+      <div><dt>Script settings</dt><dd>The language, quiz types, running example and style of a script.</dd></div>
+      <div><dt>Approval withdrawn</dt><dd>What happens when an approved script is edited. The script must be reviewed again before it is Good To Go.</dd></div>
+    </dl>
+  </section>
+
+  <footer>&copy; Scaler &middot; Script Studio</footer>
+</article>
+</div>
+<button type="button" class="to-top" id="toTop" aria-label="Back to top">Back to top</button>
+<script>
+(function () {
+  var btn = document.getElementById('toTop');
+  function onScroll() { btn.classList.toggle('show', window.scrollY > 600); }
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  btn.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
+
+  // "Was this helpful?": each answer is sent to the server, and also kept in this browser
+  var key = 'scriptStudioHelpFeedback';
+  var saved = {}; try { saved = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) {}
+  document.querySelectorAll('[data-feedback]').forEach(function (box) {
+    var id = box.getAttribute('data-feedback');
+    function show(val) {
+      box.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-val') === val)); });
+    }
+    function thanks() {
+      box.innerHTML = '<span class="thanks">Thank you. Your answer helps us improve this guide.</span>';
+    }
+    if (saved[id]) { thanks(); return; }
+    box.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var val = b.getAttribute('data-val');
+        show(val);
+        saved[id] = val;
+        try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {}
+        // send it to the team's results; if the server cannot be reached, the answer is still kept in this browser
+        var who = localStorage.getItem('scaler_active_user_id');
+        fetch('/api/help/feedback' + (who ? '?user_id=' + encodeURIComponent(who) : ''), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ section: id, helpful: val === 'yes' })
+        }).catch(function () {});
+        setTimeout(thanks, 250);
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

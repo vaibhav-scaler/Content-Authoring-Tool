@@ -263,6 +263,16 @@ class UserActivity(Base):
     details = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
+class HelpFeedback(Base):
+    """One answer to "Was this section helpful?" in the help guide. No name is stored: the answer cannot be traced to a person."""
+    __tablename__ = "help_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    section = Column(String(60), nullable=False, index=True)
+    helpful = Column(Boolean, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 class ScriptEvent(Base):
     """One human action on a script. Feeds the TAT and SME/instructor effort metrics."""
     __tablename__ = "script_events"
