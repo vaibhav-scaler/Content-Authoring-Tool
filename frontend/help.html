@@ -158,7 +158,7 @@
       <li>Select <b>Continue</b>.</li>
       <li>You land on <b>My Enrolled Programs</b>, which lists the programs you are enrolled in.</li>
     </ol>
-    <div class="note"><b>Signed out after a break?</b> Script Studio signs you out after a period of inactivity to keep your account secure. Sign in again to return to the page you were on.</div>
+    <div class="note"><b>Session expired?</b> Script Studio signs you out 8 hours after you sign in, to keep your account secure. The sign-in page then shows <b>Session expired</b>. Sign in again to return to the page you were on. If you reopen or refresh the page while you are still signed in, you see a short <b>Loading</b> line, then the same page you were on.</div>
 
     <h3 id="signin-problems">If you cannot sign in</h3>
     <p>If Script Studio does not recognise your address, it shows "We could not find an account for" followed by your address. There are two common causes:</p>
@@ -218,7 +218,7 @@
       <tbody>
         <tr><td>1. Class details</td><td>You describe the class.</td><td>Choose the track, module and class, and list the agenda.</td></tr>
         <tr><td>2. Outline review</td><td>Script Studio drafts a lesson outline, one card at a time.</td><td>Check every card, make any changes, and approve the outline.</td></tr>
-        <tr><td>3. Script draft</td><td>The cards are written from the approved outline.</td><td>Edit the cards, add visuals, code and quizzes, and request changes where needed.</td></tr>
+        <tr><td>3. Script draft</td><td>The cards are written from the approved outline.</td><td>Read each card, edit it or ask for changes, then select <b>Draft Card</b> to approve it and write the next one.</td></tr>
         <tr><td>4. AI and SME review</td><td>The AI reviews the script and reports its findings.</td><td>Resolve the findings, then submit the script to the Module Owner.</td></tr>
         <tr><td>5. Module Owner review</td><td>The Module Owner reads the script.</td><td>Wait for a decision.</td></tr>
         <tr><td>6. Approved</td><td>The script is approved and marked Good To Go.</td><td>Nothing, unless you edit it. An edit withdraws the approval.</td></tr>
@@ -257,17 +257,22 @@
     <div class="step"><span class="num">5</span><h2>Stage 2: Outline review</h2></div>
     <p>After you generate the lesson outline, check it before any script is written. The outline is a draft, and you approve it.</p>
     <figure>
-      <img src="help-images/outline.png" alt="The Outline review step, with Script settings, Add extra card, Regenerate outline and Approve outline and write script buttons, and the checkbox to confirm you have read every card" loading="lazy">
-      <figcaption>The Outline review controls. The cards appear below them once the outline is generated.</figcaption>
+      <img src="help-images/outline.png" alt="The Outline review step, with the card type tabs, the cards, the More options menu open showing Script settings, Add extra card and Regenerate outline, and the checkbox and Approve outline and write script button along the bottom" loading="lazy">
+      <figcaption>The Outline review step, with the More options menu open. The checkbox and the approve button stay at the bottom of the screen.</figcaption>
     </figure>
     <ul>
-      <li><b>Review every card.</b> Each card shows its type, its duration and the agenda item it covers.</li>
-      <li><b>Change a card.</b> Edit it, or ask <b>AI Chat Assist</b> to change it. Delete any card that does not belong.</li>
-      <li><b>Add extra card</b> adds a card the outline is missing.</li>
-      <li><b>Regenerate outline</b> creates a new draft. Use it only when the whole outline needs replacing, because it replaces the current draft.</li>
-      <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
+      <li><b>Review every card.</b> Each card shows its type, its duration, the agenda item it covers, and a short note on what the card is for. The tabs above the cards, such as <b>Teaching</b>, <b>Quizzes</b> and <b>Opening and closing</b>, show only one type of card at a time.</li>
+      <li><b>Change a card.</b> Select <b>Edit</b>, or select <b>Chat</b> to ask <b>AI Chat Assist</b> to change it. Select <b>Delete</b> on any card that does not belong.</li>
+      <li><b>More options</b> holds the actions that apply to the whole outline:
+        <ul>
+          <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
+          <li><b>Add extra card</b> adds a card the outline is missing.</li>
+          <li><b>Regenerate outline</b> creates a new draft. Use it only when the whole outline needs replacing, because it replaces the current draft.</li>
+        </ul>
+      </li>
     </ul>
-    <p>When you have checked every card, tick <b>I have read every card and checked the outline myself</b>, then select <b>Approve outline &amp; write script</b>. No script is written until you approve the outline.</p>
+    <p>When you have checked every card, tick <b>I have read every card and checked the outline myself</b> in the bar at the bottom of the screen. The <b>Approve outline &amp; write script</b> button next to it turns on only after you tick the box. No script is written until you approve the outline.</p>
+    <div class="note"><b>One click is enough.</b> <b>Generate outline</b>, <b>Regenerate outline</b> and <b>Approve outline &amp; write script</b> turn off while they work and show <b>Generating&hellip;</b>, <b>Regenerating&hellip;</b> or <b>Approving&hellip;</b>. If you or a colleague tries again for the same script while one is running, Script Studio says it is already being made or approved, and asks you to wait. Nothing is made twice.</div>
     <div class="helpful" data-feedback="stage2"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
   </section>
 
@@ -280,18 +285,35 @@
     </figure>
     <h3>Working with a card</h3>
     <ul>
-      <li><b>Edit the text</b> of any card directly.</li>
-      <li><b>Request changes</b> with <b>AI Chat Assist</b>, for example to shorten a card or add an example.</li>
+      <li><b>Edit the text</b> of any card directly with <b>Edit</b>.</li>
+      <li><b>Request changes</b> with <b>Chat</b>, which opens <b>AI Chat Assist</b>, for example to shorten a card or add an example.</li>
+      <li><b>Undo</b> and <b>Redo</b> put back what the card said before its last change, or the change you just undid. They are available only when there is something to undo or redo.</li>
       <li><b>Visuals, code and quizzes</b> appear inside the card where they belong.</li>
       <li><b>Stage directions</b> are short italic notes that tell the presenter how to deliver the card.</li>
     </ul>
+    <h3>Moving on to the next card</h3>
+    <p>There is no separate approve button on each card. The bar under the last written card shows how far you are, for example <b>Card 4 of 10 written &middot; 18 of 60 min</b>, with a thin progress line.</p>
+    <figure>
+      <img src="help-images/draft-next-bar.png" alt="The bar under the last written card, reading Card 8 of 10 written, 32 of 60 min, with a progress line, a Write again link and the Draft Card 9 button" loading="lazy">
+      <figcaption>The bar under the last written card.</figcaption>
+    </figure>
+    <ul>
+      <li><b>Draft Card 5</b> approves Card 4, then writes Card 5. Script Studio asks once to confirm. The badge on Card 4 changes from <span class="pill">Draft</span> to <span class="pill ok">Approved</span>, and the page takes you to the new card.</li>
+      <li><b>Write again</b> writes the newest card again from scratch, after you confirm. Use it when you would rather start the card over than edit it. If the card was approved, its approval is taken back. If the new version cannot be written, the old text is kept. It is not available once the script is submitted or approved.</li>
+      <li>If you edit a card after it is approved, its approval is taken back. Drafting the next card approves it again.</li>
+      <li>After the last card, the same bar shows <b>Run AI review</b>. When the review has run, it shows <b>Submit to MO</b>. When the script is with the Module Owner it shows <b>Awaiting Module Owner</b>, and <b>Approved</b> once it is approved.</li>
+    </ul>
     <h3>The buttons at the top of the script</h3>
     <ul>
-      <li><b>Submit to MO</b> sends the script to the Module Owner. Use it once the AI review is done.</li>
-      <li><b>Download</b> saves the script in a format you choose. See <a href="#download">Downloading and printing</a>.</li>
-      <li><b>Needs from the SME</b> lists the facts only you can supply, such as your name and role, that the script is waiting for.</li>
-      <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
-      <li><b>Share link</b> copies a link to the script.</li>
+      <li><b>Submit to MO</b> is the main button. It sends the script to the Module Owner, and it works only after the AI review has run. Until then it looks faded, and hovering over it or selecting it shows <b>Run the AI review first.</b></li>
+      <li><b>More</b> opens a menu with the other actions. A small orange dot on <b>More</b> means the script is waiting for something from you.
+        <ul>
+          <li><b>Download</b> saves the script in a format you choose. Its list opens beside the menu. See <a href="#download">Downloading and printing</a>.</li>
+          <li><b>Needs from the SME</b> lists the facts only you can supply, such as your name and role, that the script is waiting for.</li>
+          <li><b>Script settings</b> changes the language, quiz types, running example and style.</li>
+          <li><b>Share link</b> copies a link to the script.</li>
+        </ul>
+      </li>
     </ul>
     <div class="note"><b>New to Script Studio?</b> Select <b>Restart the tour</b> in the account menu for a short walkthrough of the <b>Create script</b> page. This option is available to authors only.</div>
     <div class="helpful" data-feedback="stage3"><span class="q">Was this section helpful?</span><button type="button" data-val="yes" aria-pressed="false">Yes</button><button type="button" data-val="no" aria-pressed="false">No</button></div>
@@ -299,7 +321,8 @@
 
   <section id="stage4">
     <div class="step"><span class="num">7</span><h2>Stage 4: AI and SME review</h2></div>
-    <p>The AI review checks the script before the Module Owner sees it. Select <b>Run AI review</b> to start it. The status shows <span class="pill">Not run yet</span> until you do, and <span class="pill ok">Passed</span> or a score such as 9.6/10 once it finishes.</p>
+    <p>The AI review checks the script before the Module Owner sees it. It appears as one row under the script title, with the reviewers listed in plain text. Select <b>Run AI review</b> to start it. The row shows <span class="pill">Not run yet</span> until you do. Once it finishes, it shows the result on one line, for example <b>3 to fix &middot; 2 resolved &middot; 1 needs you &middot; 8.5/10</b>, with the date.</p>
+    <p>Only one button is the main one at a time. Before the review has run, <b>Run AI review</b> is the dark button. After it has run, <b>Submit to MO</b> takes over, and <b>Run AI review</b> becomes a plain outlined button you can use to run it again.</p>
     <ul>
       <li><b>Read the findings.</b> A finding can be a reference to check, or a point that needs fixing.</li>
       <li><b>Accept or remove each finding.</b> Use <b>Accept all</b> only when you have checked every one.</li>
@@ -356,10 +379,10 @@
 
   <section id="download">
     <div class="step"><span class="num">10</span><h2>Downloading and printing</h2></div>
-    <p>Select <b>Download</b> on the script page and choose the format you need. The menu lists only the formats that suit the script.</p>
+    <p>Select <b>More</b> at the top of the script page, then <b>Download</b>, and choose the format you need. The list opens beside the menu and shows only the formats that suit the script.</p>
     <figure>
-      <img src="help-images/download-menu.png" alt="The script page with the Download menu open, listing PDF, Word, Web page, Markdown, plain text and code formats" loading="lazy">
-      <figcaption>The Download menu on a script.</figcaption>
+      <img src="help-images/download-menu.png" alt="The script page with the More menu open and the Download list beside it, listing PDF, Word, Web page, Markdown, plain text and code formats" loading="lazy">
+      <figcaption>The Download list, opened from the More menu.</figcaption>
     </figure>
     <table>
       <thead><tr><th>Format</th><th>Best for</th><th>What it includes</th></tr></thead>
@@ -374,7 +397,7 @@
       </tbody>
     </table>
     <h3>Print or save as PDF</h3>
-    <p>To print a script, or save a copy as a PDF through your browser, open it and select <b>Print / Save PDF</b>. Use the Download menu when you need an editable or code format.</p>
+    <p>To print a script, or save a copy as a PDF through your browser, open it and select <b>Print / Save PDF</b>. Use <b>More</b> &rsaquo; <b>Download</b> when you need an editable or code format.</p>
     <figure>
       <img src="help-images/review-window.png" alt="The script review window, with Print / Save PDF and Approve GTG buttons" loading="lazy">
       <figcaption>The script window. Print / Save PDF is at the top.</figcaption>
@@ -427,6 +450,8 @@
     </figure>
     <ul>
       <li><b>An error with a reference code,</b> such as 7f7fc9d1. Send the code to your administrator so they can find the cause.</li>
+      <li><b>A message asks whether you want to leave or refresh the page.</b> The page has work that is not saved, such as a form you are filling in or a script you are editing. Staying on the page keeps it. Leaving or refreshing loses anything that is not saved. A script or outline you have already generated is saved and will still be there.</li>
+      <li><b>The page shows Loading for a few seconds when you open it.</b> Script Studio is checking your sign-in and opening the page you were on. If the server has been idle, this can take longer the first time.</li>
       <li><b>The page looks out of date.</b> Press <kbd>Ctrl</kbd> or <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> to reload it.</li>
     </ul>
     <p>If none of these help, select <b>Contact admin</b> on the sign-in page.</p>
@@ -448,6 +473,8 @@
       <div><dt>Track, module and class</dt><dd>The levels of a program, from broadest to most specific. You choose them in that order in Stage 1.</dd></div>
       <div><dt>AI review</dt><dd>The automatic check that reports findings on the script. Run it from Stage 4, and resolve each finding before you submit.</dd></div>
       <div><dt>Needs from the SME</dt><dd>The list of facts that only you can supply, such as your name and role. The script waits for them.</dd></div>
+      <div><dt>Draft Card</dt><dd>The button under the last written card. It approves that card and writes the next one.</dd></div>
+      <div><dt>Write again</dt><dd>Writes the newest card again from scratch, after you confirm.</dd></div>
       <div><dt>AI Chat Assist</dt><dd>The chat that changes a card or the outline when you describe the change.</dd></div>
       <div><dt>Script settings</dt><dd>The language, quiz types, running example and style of a script.</dd></div>
       <div><dt>Approval withdrawn</dt><dd>What happens when an approved script is edited. The script must be reviewed again before it is Good To Go.</dd></div>
