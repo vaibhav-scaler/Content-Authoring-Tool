@@ -50,6 +50,29 @@ let allSystemPrograms = [];
   };
 })();
 
+// The start-up asks for the programs list and the scripts list several times over (each screen part asks for itself). Asks that arrive while the same one is still on its way share that one
+// answer, so it is made once. Only the two lists, only reads, and only while the request is in flight: anything saved clears the shared notes first, so nobody gets a list from before their own save.
+(function shareRepeatedLists() {
+  const inner = window.fetch.bind(window);
+  const SHARED = /\/api\/(programs|dashboard\/scripts)(\?|$)/;
+  const flying = new Map();
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    const method = ((init && init.method) || (typeof input !== "string" && input && input.method) || "GET").toUpperCase();
+    if (method !== "GET") { flying.clear(); return inner(input, init); }                        // a save or any other change: nothing in flight is reused after it
+    if (typeof input !== "string" || (init && (init.signal || init.headers)) || !SHARED.test(url)) return inner(input, init);
+    const key = `${typeof currentUser !== "undefined" && currentUser ? currentUser.id : ""}|${url}`;
+    let p = flying.get(key);
+    if (!p) {
+      p = inner(input, init);
+      flying.set(key, p);
+      const done = () => { if (flying.get(key) === p) flying.delete(key); };
+      p.then(done, done);
+    }
+    return p.then(r => r.clone());                                                              // each caller reads its own copy of the answer
+  };
+})();
+
 // Records what a signed-in person touches on the screens: buttons and links they click, filters they change, searches they type. Sent in small
 // batches. The server turns the user id into the name and role, and accepts only these three kinds of entry.
 (function trackInteractions() {
@@ -945,9 +968,7 @@ async function initUsersAndRoles() {
   await loadAuthConfig();
   if (authConfig.mode === "google") { await initGoogleSession(); return; }
   try {
-    const pRes = await fetch(`${API_BASE}/programs`);
-    allSystemPrograms = await pRes.json();
-
+    const programsCall = fetch(`${API_BASE}/programs`); programsCall.catch(() => {});                    // asked now and read below, so it travels while the person's own profile is fetched
     let savedId = localStorage.getItem("scaler_active_user_id");
     let sessionRanOut = false;
     if (savedId && Date.now() - Number(localStorage.getItem("scaler_signed_in_at") || 0) > DEMO_SESSION_HOURS * 3600 * 1000) {      // signed in too long ago (or before this rule existed): sign in again
@@ -960,6 +981,7 @@ async function initUsersAndRoles() {
       const meRes = await fetch(`${API_BASE}/users/${parseInt(savedId, 10)}?actor_id=${parseInt(savedId, 10)}`);
       savedUser = meRes.ok ? await meRes.json() : null;
     }
+    allSystemPrograms = await (await programsCall).json();
     allUsers = savedUser ? [savedUser] : [];
 
     const userSelect = document.getElementById("activeUserSelector");
