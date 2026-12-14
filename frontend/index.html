@@ -2,6 +2,9 @@
 <html lang="en">
 
 <head>
+  <script>/* someone signed in before: do not flash the sign-in page while the workspace loads */
+    try { if (localStorage.getItem("scaler_active_user_id")) { document.documentElement.classList.add("booting"); setTimeout(function () { document.documentElement.classList.remove("booting"); }, 20000); } } catch (e) {}
+  </script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Scaler AI Script Studio | Production Authoring Platform</title>
@@ -14,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=51.34">
+  <link rel="stylesheet" href="styles.css?v=51.36">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -1892,7 +1895,7 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=74.28"></script>
+  <script src="app.js?v=74.29"></script>
 </body>
 
 </html>

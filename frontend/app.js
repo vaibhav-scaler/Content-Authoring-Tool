@@ -1986,7 +1986,7 @@ function setUrl(hash, push) {
   if ((location.hash || "") === want) return;
   history[push && !routeBooting ? "pushState" : "replaceState"]({ route: want }, "", want || (location.pathname + location.search));   // first screens replace, later ones add a step for Back
 }
-function routeBootDone() { routeBooting = false; }
+function routeBootDone() { routeBooting = false; document.documentElement.classList.remove("booting"); }
 function saveGeneratorDraft() {
   if (!currentUser || currentUser.role !== "sme" || smeRevising) return;
   const v = (id) => document.getElementById(id)?.value || "";
