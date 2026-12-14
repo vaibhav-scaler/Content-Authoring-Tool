@@ -6092,3 +6092,13 @@ body.is-working, body.is-working * { cursor: progress !important; }
 
 /* A card brought into view by a scroll stops below the top bar, not under it. */
 .script-section-block { scroll-margin-top: 84px; }
+
+/* Header block: a tighter run from the title to the review and the setup card, and one dark button at a time. */
+.sv-head { padding-bottom: 12px; margin-bottom: 12px; }
+.air { margin-bottom: 12px; }
+.air-refs { margin-top: 10px; }
+.setup2 { margin: 0 0 16px; padding: 14px 18px; border: 1px solid var(--border-subtle); border-radius: 12px; background: #f8fafc; }
+.setup2-head { font-size: 1rem; font-weight: 700; margin-bottom: 2px; display: flex; align-items: center; gap: 8px; }
+.setup2-head::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #d97706; flex: none; }
+.setup2-lead { font-size: .85rem; margin-bottom: 10px; }
+.setup-fold .setup2-head::before { display: none; }

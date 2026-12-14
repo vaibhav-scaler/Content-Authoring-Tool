@@ -4020,12 +4020,14 @@ function renderAiReviewPanel(script, review) {
   refRow.className = "air-refs" + (refs.length ? " warn" : "");
   refRow.style.display = refs.length ? "" : "none";         // nothing to show once every reference is checked
   refRow.innerHTML = refs.length
-    ? `<span><b>${refs.length} ${refs.length === 1 ? "reference" : "references"} to check.</b> The AI found ${refs.length === 1 ? "it" : "them"} outside the module's approved list. Open each card's References and accept or remove ${refs.length === 1 ? "it" : "them"} before you submit.</span>${canRun ? `<button type="button" class="btn btn-secondary" onclick="acceptAllReferences()">Accept all</button>` : ""}`
+    ? `<span title="The AI found ${refs.length === 1 ? "it" : "them"} outside the module's approved list."><b>${refs.length} ${refs.length === 1 ? "reference" : "references"} to check.</b> Open each card's References and accept or remove ${refs.length === 1 ? "it" : "them"} before you submit.</span>${canRun ? `<button type="button" class="btn btn-secondary" onclick="acceptAllReferences()">Accept all</button>` : ""}`
     : `<span>&#10003; Every reference from outside the approved list has been checked.</span>`;
   if (body) {
     const chosen = (review && review.lenses) || [];
     body.innerHTML = ran ? (aiChecklistHtml(review) ? aiChecklistHtml(review) + `<details class="air-details"><summary>Show what each reviewer found</summary>${aiReviewBodyHtml(review)}</details>` : aiReviewBodyHtml(review))
-      : `<div class="air-reviewers">Reviewers: ${(chosen.length ? chosen : Object.keys(AIR_LENS_LABEL)).map(k => escapeHtml(AIR_LENS_LABEL[k] || k)).join(", ")}</div>`;
+      : "";
+    const rv = document.getElementById("airReviewers");           // the reviewers sit right under the description, before any note about references
+    if (rv) rv.textContent = ran ? "" : `Reviewers: ${(chosen.length ? chosen : Object.keys(AIR_LENS_LABEL)).map(k => AIR_LENS_LABEL[k] || k).join(", ")}`;
   }
 }
 async function loadAiReview(script) {
@@ -4589,7 +4591,7 @@ async function loadClassSetup() {
       ? `<details class="setup-fold"><summary>Before the class: mandatory setup <span>Show the checklist</span></summary>${data.html}<div style="padding:0 16px 14px;display:flex;gap:8px;align-items:center;">${button("Make the checklist again", false)}<span style="font-size:0.78rem;color:var(--text-muted);">It is also in the shared page and in the exports.</span></div></details>`
       : `<div class="setup2"><div class="setup2-head">Before the class: mandatory setup</div>
            <div class="setup2-lead">This class has code, so the instructor and the learners need tools installed first. Make the checklist: the tools, their versions, how to check each one works, and a checked source link for each.</div>
-           ${button("Make the setup checklist", true)}</div>`;
+           ${button("Make the setup checklist", false)}</div>`;
   } catch (e) { panel.innerHTML = ""; }
 }
 
