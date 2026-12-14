@@ -565,6 +565,7 @@ function signOutCurrentUser() {
   if (typeof confirmLeaveGenerator === "function" && !confirmLeaveGenerator()) return;
   recordClientActivity("User Sign-Out", "Signed out");
   localStorage.removeItem("scaler_last_seen");
+  localStorage.removeItem("scaler_signed_in_at");
   localStorage.removeItem("scaler_active_user_id");
   try { sessionStorage.removeItem("sme_generator_draft"); localStorage.removeItem("admin_dashboard_tab"); if (currentUser) sessionStorage.removeItem(`scaler_dash_tab_${currentUser.id}`); } catch (e) { /* nothing stored */ }
   if (authConfig.mode === "google") { fetch(`${API_BASE}/auth/logout`, { method: "POST" }).catch(() => {}); if (firebaseParts) firebaseParts.lib.signOut(firebaseParts.auth).catch(() => {}); }     // the signed cookie is cleared by the server
@@ -686,6 +687,7 @@ async function submitScalerCompanyLogin() {
       if (pendingHash) { const wanted = pendingHash; pendingHash = ""; await restoreScreenAfterReload(wanted); }      // the link they came with, if they may open it
       routeBootDone();
       localStorage.setItem("scaler_last_seen", String(Date.now()));       // a fresh sign-in is not a "return": a reload right after it records nothing
+      localStorage.setItem("scaler_signed_in_at", String(Date.now()));    // the email sign-in ends after DEMO_SESSION_HOURS, like the Google one
       recordClientActivity("User Sign-In", `Signed into ${targetUser.role.toUpperCase()} portal`);
     } else {
       fail(`We could not find an account for ${email}. Check the address, or ask your administrator to add it.`);
@@ -709,6 +711,7 @@ function quickFillScalerLogin(email) {
 window.quickFillScalerLogin = quickFillScalerLogin;
 
 // ---- sign-in with Google (when the server has AUTH_MODE=google). The server keeps the signed session in a cookie; the page never decides who someone is.
+const DEMO_SESSION_HOURS = 8;                                  // the same length as the Google session (SESSION_HOURS on the server)
 let authConfig = { mode: "demo" }, accessUser = null, sessionEnding = false;
 
 async function loadAuthConfig() {
@@ -945,7 +948,12 @@ async function initUsersAndRoles() {
     const pRes = await fetch(`${API_BASE}/programs`);
     allSystemPrograms = await pRes.json();
 
-    const savedId = localStorage.getItem("scaler_active_user_id");
+    let savedId = localStorage.getItem("scaler_active_user_id");
+    let sessionRanOut = false;
+    if (savedId && Date.now() - Number(localStorage.getItem("scaler_signed_in_at") || 0) > DEMO_SESSION_HOURS * 3600 * 1000) {      // signed in too long ago (or before this rule existed): sign in again
+      localStorage.removeItem("scaler_active_user_id"); localStorage.removeItem("scaler_signed_in_at");
+      savedId = null; sessionRanOut = true;
+    }
     let savedUser = null;
     if (savedId) {
       // Only the signed-in user's own profile is fetched; the user directory is Admin-only
@@ -986,6 +994,7 @@ async function initUsersAndRoles() {
     } else {
       routeBootDone();
       showHomeDashboard();
+      if (sessionRanOut) { const note = document.getElementById("hpExpired"); if (note) note.classList.remove("hidden"); }
     }
   } catch (err) {
     console.error("Error initializing users:", err);
