@@ -3812,6 +3812,7 @@ async function advanceNextCard(targetCardIndex) {
     const wrote = res.ok ? await res.clone().json().catch(() => ({})) : {};
     await loadScriptStudioView();
     updateSectionGateState();
+    if (res.ok) requestAnimationFrame(() => scrollToCard(targetCardIndex));      // the page is rebuilt after a draft, so take the reader to the card just written
     if (!res.ok) alert(`Card ${targetCardIndex} could not be written.\n\n` + await responseProblem(res));
   } catch (err) {
     alert("Error drafting card: " + err.message);
@@ -4093,6 +4094,9 @@ async function aiReviewCall(kind) {
 };
 
 async function loadScriptStudioView() {
+  // Reloading the script you are already reading (after a draft, an edit, an undo...) keeps you where you were; opening a script starts at the top.
+  const studioNow = document.getElementById("studioView");
+  const keepY = studioNow && !studioNow.classList.contains("hidden") && window.__studioShownFor === currentScriptId ? window.scrollY : null;
   syncFullScreenButton();
   document.getElementById("outlineGate")?.classList.add("hidden");           // the outline was approved, so leaving it needs no question
   switchSmeStudioView("script");
@@ -4148,6 +4152,8 @@ async function loadScriptStudioView() {
     updateSectionGateState();                  // a reopened script shows "Card N of M drafted" and the button for the next card, not only after approving one
     renderDynamicDownloadMenu();
     loadAiReview(script);
+    window.__studioShownFor = currentScriptId;
+    if (keepY !== null) window.scrollTo({ top: keepY, behavior: "instant" });
   } finally {
     hideLoader();
   }

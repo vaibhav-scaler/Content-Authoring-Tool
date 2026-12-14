@@ -6089,3 +6089,6 @@ body.is-working, body.is-working * { cursor: progress !important; }
 .sg-quiet:hover { color: #0f172a; text-decoration: underline; }
 .sg-quiet.hidden { display: none; }
 .sg-actions .btn:disabled { opacity: .65; cursor: default; }
+
+/* A card brought into view by a scroll stops below the top bar, not under it. */
+.script-section-block { scroll-margin-top: 84px; }
