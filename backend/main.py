@@ -1632,6 +1632,57 @@ def _require_script_access(db: Session, user_id: Optional[int], script: Script, 
         raise HTTPException(status_code=403, detail="You have not joined the program of this script.")
     return user
 
+# ---- One run at a time: a second request to make the same outline, or to approve it, is refused while the first is still running ----
+# The server runs as one process, so a note kept in memory is enough. A note always goes when its request ends (even on an error) and expires after a few minutes, so nobody is ever locked out for long.
+import threading as _threading
+import time as _time
+_FLIGHTS: dict = {}
+_FLIGHTS_LOCK = _threading.Lock()
+_FLIGHT_SECONDS = {"outline": 420, "approve": 900}
+_FLIGHT_WORDS = {"outline": "The outline for this script is already being made. Please wait for it to finish.",
+                 "approve": "This outline is already being approved and written. Please wait for it to finish."}
+
+
+def _take_flight(script_id: int, kind: str) -> None:
+    now = _time.time()
+    with _FLIGHTS_LOCK:
+        started = _FLIGHTS.get((script_id, kind))
+        if started is not None and now - started < _FLIGHT_SECONDS.get(kind, 600):
+            raise HTTPException(status_code=409, detail=_FLIGHT_WORDS.get(kind, "This is already running. Please wait for it to finish."))
+        _FLIGHTS[(script_id, kind)] = now
+
+
+def _drop_flight(script_id: int, kind: str) -> None:
+    with _FLIGHTS_LOCK:
+        _FLIGHTS.pop((script_id, kind), None)
+
+
+def single_flight(kind: str):
+    """Dependency: only one request of this kind per script at a time."""
+    def dep(script_id: int):
+        _take_flight(script_id, kind)
+        try:
+            yield
+        finally:
+            _drop_flight(script_id, kind)
+    return dep
+
+
+def single_flight_action():
+    """The outline action route: approving (GTG) and regenerating (RETHINK) call the AI and write things, so they run one at a time; saving an edit does not wait for them."""
+    def dep(script_id: int, payload: OutlineApprovalRequest):
+        action = (payload.action or "").upper()
+        kind = "approve" if action == "GTG" else "outline" if action == "RETHINK" else None
+        if kind:
+            _take_flight(script_id, kind)
+        try:
+            yield
+        finally:
+            if kind:
+                _drop_flight(script_id, kind)
+    return dep
+
+
 def script_guard(write: bool, allow_admin_write: bool = False):
     """Dependency for script endpoints: loads the script from the path and checks the signed-in user's access."""
     def dep(script_id: int, user_id: Optional[int] = None, db: Session = Depends(get_db)) -> User:
@@ -2573,7 +2624,7 @@ def initialize_script(payload: ScriptCreateRequest, user_id: Optional[int] = Non
 # ==============================================================================
 
 @app.post("/api/scripts/{script_id}/outline", response_model=OutlineResponse)
-def create_script_outline(script_id: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+def create_script_outline(script_id: int, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db), _flight=Depends(single_flight("outline"))):
     """Outliner Agent generates card outline grouped into sections summing to exact duration."""
     bind_usage_script(script_id)       # every model call in this request is recorded against this script
     script = db.query(Script).filter(Script.id == script_id).first()
@@ -4246,7 +4297,7 @@ def _outline_that_follows(script_id: int, typed: str, ask: str, named: list, old
 
 
 @app.post("/api/scripts/{script_id}/outline/action")
-def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
+def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db), _flight=Depends(single_flight_action())):
     """Human Gate: SME selects [GTG], [Edit], or [ReThink]."""
     bind_usage_script(script_id)       # every model call in this request is recorded against this script
     script = db.query(Script).filter(Script.id == script_id).first()
