@@ -35,6 +35,10 @@ MEMORY_LIMIT_BYTES = 768 * 1024 * 1024
 
 PYTHON_GUARD = r'''
 import builtins, io, json, os, socket, subprocess, sys, types
+try:
+    import ssl          # loaded before the sockets are blocked: scikit-learn and others import it, and it builds a class on socket.socket
+except Exception:
+    pass
 def _blocked(*a, **k):
     raise PermissionError("blocked in the script sandbox")
 socket.socket = _blocked; socket.create_connection = _blocked; socket.getaddrinfo = _blocked
@@ -385,8 +389,10 @@ def _result(language: str, status: str, **kw) -> Dict[str, Any]:
 
 
 def _clean_env(workdir: str) -> Dict[str, str]:
+    # one thread for the numeric libraries: several threads each reserve address space, and scipy hangs inside the memory limit
     return {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": workdir, "TMPDIR": workdir, "LANG": "C.UTF-8",
-            "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+            "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "MPLBACKEND": "Agg",
+            "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 
 
 def _exec(cmd, workdir: str, timeout: float, jvm: bool = False) -> Dict[str, Any]:
@@ -427,7 +433,7 @@ def _judge(language: str, run: Dict[str, Any], expected_error: Optional[str], ru
     # a library this server does not have is not the script's fault
     missing = re.search(r"(?:ModuleNotFoundError|ImportError): No module named '([\w.]+)'", stderr)
     if missing:
-        return _result(language, "skipped", reason=f"It needs the library '{missing.group(1).split('.')[0]}', which is not installed on this server.", **common)
+        return _result(language, "skipped", reason=f"It needs the library '{missing.group(1).split('.')[0]}', which is not installed on the checking server, so this code was not run. That does not mean the code is wrong.", **common)
     if "EOFError" in stderr and "input" in stderr.lower():
         return _result(language, "skipped", reason="It waits for keyboard input, which a check cannot give.", **common)
     if expected_error:
