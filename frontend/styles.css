@@ -6063,3 +6063,29 @@ html.booting body > *:not(script):not(style):not(.app-header) { visibility: hidd
 html.booting body::before { content: ""; position: fixed; left: 50%; top: 38%; width: 34px; height: 34px; margin-left: -17px; border: 3px solid #d9e2ec; border-top-color: #0284c7; border-radius: 50%; animation: bootspin .8s linear infinite; }
 html.booting body::after { content: "Loading..."; position: fixed; left: 0; right: 0; top: calc(38% + 48px); text-align: center; color: #64748b; font-size: .95rem; }
 @keyframes bootspin { to { transform: rotate(360deg); } }
+
+/* A click always answers: the control sinks a little while it is pressed, and the pointer shows that work is going on until the answer arrives */
+button:not(:disabled), [role="button"], a, .btn, [onclick] { -webkit-tap-highlight-color: transparent; }
+.btn:not(:disabled):active, .hp-button:not(:disabled):active, .ol-filter:active, .cur-tab:active, .sv-more-item:active, .outline-menu-item:active { transform: scale(.97); filter: brightness(.93); transition-duration: .05s; }
+[onclick]:not(button):not(input):active, .sme-program-card:active, .program-card:active { transform: scale(.992); }
+.btn { transition: transform .12s ease, filter .12s ease, background-color .15s ease, box-shadow .15s ease, border-color .15s ease; }
+body.is-working, body.is-working * { cursor: progress !important; }
+/* a page that appears fades in instead of jumping in */
+@keyframes viewin { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.dashboard-view.active, #smeAuthoringStudioLayout:not(.hidden), #smeProgramsLandingView:not(.hidden), .cur-pane:not(.hidden), [id^="moPane-"]:not(.hidden), [id^="pmPane-"]:not(.hidden), #adminTabUsers:not(.hidden), #adminTabCurriculum:not(.hidden), #adminTabScripts:not(.hidden), #adminTabTat:not(.hidden), #adminTabActivities:not(.hidden) { animation: viewin .16s ease-out; }
+@media (prefers-reduced-motion: reduce) { .dashboard-view.active, [id$="Layout"], [id^="moPane-"], [id^="pmPane-"], [id^="adminTab"] { animation: none !important; } .btn:active { transform: none; } }
+
+/* the bar under the cards: where the script stands and the one thing to do next */
+.section-gate { margin: 24px 0; padding: 16px 22px; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
+.section-gate.hidden { display: none; }
+.sg-main { min-width: 240px; flex: 1; }
+.sg-title { margin: 0 0 2px; font-size: 1.02rem; font-weight: 700; color: var(--text-primary); }
+.sg-sub { margin: 0; font-size: .88rem; color: var(--text-secondary); }
+.sg-progress { margin-top: 10px; height: 4px; background: #e2e8f0; border-radius: 999px; overflow: hidden; max-width: 420px; }
+.sg-progress i { display: block; height: 100%; width: 0; background: #0284c7; border-radius: 999px; transition: width .25s ease; }
+.sg-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.sg-actions .btn { padding: 9px 20px; font-size: .9rem; font-weight: 600; }
+.sg-quiet { background: none; border: 0; padding: 8px 4px; font: inherit; font-size: .9rem; font-weight: 600; color: #475569; cursor: pointer; border-radius: 6px; }
+.sg-quiet:hover { color: #0f172a; text-decoration: underline; }
+.sg-quiet.hidden { display: none; }
+.sg-actions .btn:disabled { opacity: .65; cursor: default; }

@@ -3724,6 +3724,8 @@ function updateSectionGateState() {
   const title = document.getElementById("sectionGateTitle");
   const subtitle = document.getElementById("sectionGateSubtitle");
   const gtgBtn = document.getElementById("sectionGtgBtn");
+  const bar = document.getElementById("sectionGateBar");
+  const again = document.getElementById("sectionRethinkBtn");
   if (!gate) return;
 
   const submitted = !!currentLoadedScript && ["MO Approval", "GTG"].includes(currentLoadedScript.status);          // a script that went for approval is not asked to grow
@@ -3733,49 +3735,40 @@ function updateSectionGateState() {
   const draftedCards = currentLoadedCards || [];
   const latestCardIndex = draftedCards.length;
   const isLatestApproved = latestCardIndex > 0 && !!draftedCards[latestCardIndex - 1]?.is_approved;
+  const writtenMins = Math.round(draftedCards.reduce((n, c) => n + (Number(c.duration_mins) || 0), 0));
+  const classMins = Math.round(Number(currentLoadedScript && currentLoadedScript.duration_minutes) || 0);
+  const minsText = classMins ? ` \u00b7 ${writtenMins} of ${classMins} min` : "";
+  if (bar) bar.style.width = (totalCards ? Math.min(100, Math.round(latestCardIndex * 100 / totalCards)) : 0) + "%";
+  const setMain = (text, onclick, quiet) => { if (!gtgBtn) return; gtgBtn.textContent = text; gtgBtn.className = "btn " + (quiet ? "btn-secondary" : "btn-primary"); gtgBtn.disabled = !onclick; gtgBtn.onclick = onclick; };
 
+  gate.classList.remove("hidden");
   if (latestCardIndex < totalCards) {
-    gate.classList.remove("hidden");
-    if (title) title.textContent = `Card ${latestCardIndex} of ${totalCards} Drafted`;
-    if (subtitle) {
-      if (isLatestApproved) {
-        subtitle.textContent = `Card ${latestCardIndex} is approved (GTG). Ready to draft Card ${latestCardIndex + 1}.`;
-      } else {
-        subtitle.textContent = `Review Card ${latestCardIndex} above. Once you mark it [GTG (Approve)], Card ${latestCardIndex + 1} will generate.`;
-      }
-    }
-    if (gtgBtn) {
-      gtgBtn.textContent = `Draft Card ${latestCardIndex + 1} \u2192`;
-      gtgBtn.onclick = () => advanceNextCard(latestCardIndex + 1);
-    }
+    if (again) again.classList.remove("hidden");
+    if (title) title.textContent = `Card ${latestCardIndex} of ${totalCards} written${minsText}`;
+    if (subtitle) subtitle.textContent = (isLatestApproved ? `Card ${latestCardIndex} is approved. ` : "") + `Read it above, then continue.${isLatestApproved ? "" : ` Card ${latestCardIndex} is approved when you move on.`}`;
+    setMain(`Draft Card ${latestCardIndex + 1} \u2192`, () => advanceNextCard(latestCardIndex + 1), false);
+    return;
+  }
+  // every card is written: the next step is the AI review, then Submit (the same order as the header)
+  if (title) title.textContent = `All ${totalCards} cards written${minsText}`;
+  const isApproved = currentLoadedScript && currentLoadedScript.status === "GTG";
+  const reviewed = !!currentLoadedScript && (currentLoadedScript.status === "SME Review" || !!currentLoadedScript.revision_note);
+  if (isApproved) {
+    if (again) again.classList.add("hidden");
+    if (subtitle) subtitle.textContent = "Approved and sealed by the Module Owner.";
+    setMain("Approved", null, true);
+  } else if (submitted) {
+    if (again) again.classList.add("hidden");
+    if (subtitle) subtitle.textContent = "Submitted. Waiting for the Module Owner's review.";
+    setMain("Awaiting Module Owner", null, true);
+  } else if (!reviewed) {
+    if (again) again.classList.remove("hidden");
+    if (subtitle) subtitle.textContent = "Run the AI review next. It checks the whole script before the Module Owner sees it.";
+    setMain("Run AI review", () => runAiReview(), false);
   } else {
-    // All cards drafted
-    gate.classList.remove("hidden");
-    if (title) title.textContent = `All ${totalCards} Cards Drafted!`;
-    const isSubmitted = currentLoadedScript && currentLoadedScript.status === "MO Approval";
-    const isApproved = currentLoadedScript && currentLoadedScript.status === "GTG";
-    if (isApproved) {
-      if (subtitle) subtitle.textContent = "Production deck is officially GTG approved and sealed by the Module Owner.";
-      if (gtgBtn) {
-        gtgBtn.textContent = "[Official GTG Approved]";
-        gtgBtn.className = "btn btn-success";
-        gtgBtn.onclick = null;
-      }
-    } else if (isSubmitted) {
-      if (subtitle) subtitle.textContent = "Script is submitted and awaiting Module Owner review and sign-off.";
-      if (gtgBtn) {
-        gtgBtn.textContent = "[Awaiting MO Review]";
-        gtgBtn.className = "btn btn-secondary";
-        gtgBtn.onclick = null;
-      }
-    } else {
-      if (subtitle) subtitle.textContent = "All cards are drafted. Review each card above or submit for Module Owner review.";
-      if (gtgBtn) {
-        gtgBtn.textContent = "[Submit Script for MO Review]";
-        gtgBtn.className = "btn btn-warning";
-        gtgBtn.onclick = submitScriptToMo;
-      }
-    }
+    if (again) again.classList.remove("hidden");
+    if (subtitle) subtitle.textContent = "The AI review is done. Read what it found, then submit.";
+    setMain("Submit to MO", submitScriptToMo, false);
   }
 }
 
@@ -3785,23 +3778,33 @@ async function responseProblem(res) {
   return (typeof data.detail === "string" ? data.detail : data.detail ? JSON.stringify(data.detail) : `The server answered ${res.status}.`);
 }
 
+// Moving on from a card approves it. The same save as before, and the same continuity note when it does not follow the card before it smoothly.
+async function approveCardOnMoving(card) {
+  try {
+    const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/cards/${card.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_approved: true }) });
+    if (!res.ok) return;
+    card.is_approved = true;
+    const saved = await res.json().catch(() => ({}));
+    if (saved.continuity_note) {
+      showNotice(`Card ${card.card_index} may not follow card ${card.card_index - 1} smoothly. See the note on the card.`);
+      window.__continuityNotes = window.__continuityNotes || {}; window.__continuityNotes[card.id] = { index: card.card_index, note: saved.continuity_note };
+    }
+  } catch (e) { /* the next card is still written; the approval can be set again by moving on once more */ }
+}
+
 async function advanceNextCard(targetCardIndex) {
   const draftedCards = currentLoadedCards || [];
   const prevCard = draftedCards.find(c => c.card_index === targetCardIndex - 1);
-  if (prevCard && !prevCard.is_approved) {
-    alert(`Please approve Card ${targetCardIndex - 1} with [GTG (Approve)] before generating Card ${targetCardIndex}.`);
-    return;
-  }
-
   let agendaWarn = "";
   try {                                                         // the agenda names another language than the one chosen in the settings: say so before the card is written
     const inp = await fetch(`${API_BASE}/scripts/${currentScriptId}/inputs`);
     if (inp.ok) agendaWarn = ((await inp.json()).agenda_notice || "");
   } catch (e) { /* the warning is only a help; writing goes on without it */ }
-  if (!confirm((agendaWarn ? agendaWarn + "\n\nPress Cancel to fix the agenda items first, or OK to write the card anyway.\n\n" : "") + `Are you sure you want to generate Card ${targetCardIndex}?`)) return;
+  if (!confirm((agendaWarn ? agendaWarn + "\n\nPress Cancel to fix the agenda items first, or OK to write the card anyway.\n\n" : "") + (prevCard && !prevCard.is_approved ? `Card ${targetCardIndex - 1} will be marked approved and Card ${targetCardIndex} will be written.\n\nContinue?` : `Write Card ${targetCardIndex} now?`))) return;
 
   try {
     showLoader(`Lumen is drafting card ${targetCardIndex}...`);
+    if (prevCard && !prevCard.is_approved) await approveCardOnMoving(prevCard);        // moving on from a card is its approval
     const secId = `sec_${Math.max(1, Math.ceil(targetCardIndex / 4))}`;
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/generate-section?start_card=${targetCardIndex}&end_card=${targetCardIndex}&section_id=${secId}`, {
       method: "POST"
@@ -4955,6 +4958,7 @@ function renderCardsStream(cards) {
 
     stream.innerHTML += `
       <section class="script-section-block" id="section-block-${c.id}">
+        ${(() => { const cn = (window.__continuityNotes || {})[c.id]; return cn && c.is_approved ? `<div id="continuity-${c.id}" class="mr-note" style="margin-bottom:14px;"><b>Continuity with card ${cn.index - 1}</b>: ${escapeHtml(cn.note)}</div>` : ""; })()}
         <div class="script-section-header">
           <div class="sh-left"><span class="sh-num">${c.card_index}</span><h3 class="script-section-heading">${escapeHtml(c.title)}</h3></div>
           <div class="script-section-meta-tags">
@@ -4978,9 +4982,6 @@ function renderCardsStream(cards) {
 
         ${c.visual_missing ? `<div class="card-visual-missing" role="note">This card talks about a diagram, but it has none. <button type="button" class="script-card-action-btn" onclick="addCardVisual(${Number(c.card_index)})">Add the diagram</button></div>` : ""}
         <div class="script-card-actions" id="card-actions-${c.id}">
-          ${scriptApproved ? "" : `<button type="button" class="${gtgBtnClass}" id="card-gtg-btn-${c.id}" onclick="toggleCardApproval(${c.id}, ${c.card_index})">
-            ${gtgBtnText}
-          </button>`}
           <button type="button" class="script-card-action-btn script-card-edit-btn" onclick="openCardEditModal(${c.id})">
             Edit
           </button>
@@ -6250,21 +6251,21 @@ window.onShareLink = onShareLink;
 window.onRevokeShareLink = onRevokeShareLink;
 window.onRenewShareLink = onRenewShareLink;
 
-// Warn user before leaving/refreshing if they are actively authoring or editing
+// Leaving or refreshing asks first when there is work that would be lost: a script that is open, an outline waiting for approval, a text box or editor that is open,
+// or a class details form that has been filled in (the browser asks the question in its own words; a page cannot change them)
+function hasUnsavedWork() {
+  const shown = (id) => { const el = document.getElementById(id); return !!el && !el.classList.contains("hidden") && el.offsetParent !== null; };
+  const editorOpen = ["cardEditModal", "singleCardEditModal", "chatAssistModal", "singleCardChatModal", "requestChangesModal"].some(shown) || !!document.querySelector(".ask-overlay");
+  const formFilled = shown("smeInputsContainer") && ["classAgendasInput", "learningOutcomesInput", "additionalDirectives", "runningExample", "apiDocs", "referenceUrls", "prevScriptUpload"]
+    .some(id => (document.getElementById(id)?.value || "").trim());
+  return editorOpen || formFilled || !!currentScriptId || outlineIsOpen();
+}
 window.addEventListener("beforeunload", (e) => {
-  // If there are unsaved edits in an open modal or if an active draft exists in progress
-  const cardModal = document.getElementById("cardEditModal");
-  const singleEditModal = document.getElementById("singleCardEditModal");
-  const isEditingCard = (cardModal && !cardModal.classList.contains("hidden")) ||
-                        (singleEditModal && !singleEditModal.classList.contains("hidden"));
-  const hasActiveDraft = !!currentScriptId || outlineIsOpen();
-
-  if (isEditingCard || hasActiveDraft) {
-    const confirmationMessage = "You have an active script session or unsaved edits. Are you sure you want to refresh? Any unsaved edits will not be saved.";
-    e.preventDefault();
-    e.returnValue = confirmationMessage;
-    return confirmationMessage;
-  }
+  if (!hasUnsavedWork()) return;
+  const confirmationMessage = "You have unsaved work on this page. If you refresh or leave, anything that is not saved will be lost.";
+  e.preventDefault();
+  e.returnValue = confirmationMessage;
+  return confirmationMessage;
 });
 
 // Utility Helpers
@@ -6339,19 +6340,25 @@ async function refreshStatusAfterEdit() {
 const GlobalBar = (() => {
   let count = 0, timer = null, el = null;
   const bar = () => el || (el = Object.assign(document.body.appendChild(document.createElement("div")), { id: "globalBar", className: "global-bar" }));
+  const show = on => { if (on) bar().classList.add("on"); else el && el.classList.remove("on"); document.body.classList.toggle("is-working", on); };
   return {
-    start() { count += 1; if (count === 1) timer = setTimeout(() => bar().classList.add("on"), 180); },                 // a quick answer shows no flicker
-    end() { count = Math.max(0, count - 1); if (count === 0) { clearTimeout(timer); el && el.classList.remove("on"); } }
+    start(now) { count += 1; if (count === 1) { clearTimeout(timer); if (now) show(true); else timer = setTimeout(() => show(true), 180); } else if (now) show(true); },     // a quick background answer shows no flicker; the answer to a click shows at once
+    end() { count = Math.max(0, count - 1); if (count === 0) { clearTimeout(timer); show(false); } }
   };
 })();
+let lastClickAt = 0;                                                                                     // when the person last pressed something: the work that follows is the answer to that press
+document.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest("button, a, [onclick], [role='button'], .btn, summary, label")) lastClickAt = Date.now(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") lastClickAt = Date.now(); }, true);
 const QUIET_REQUEST = /\/(activities|review\/progress|llm\/usage|dashboard\/scripts|curriculum\/full-tree|users\/\d+)(\?|$)/;
 
 (function watchEditsToApprovedScripts() {
   const inner = window.fetch;
   window.fetch = async function (input, init) {
     const url0 = typeof input === "string" ? input : (input && input.url) || "";
-    const loud = /\/api\//.test(url0) && !QUIET_REQUEST.test(url0);
-    if (loud) GlobalBar.start();
+    const isApi = /\/api\//.test(url0);
+    const asked = isApi && Date.now() - lastClickAt < 1500;                         // started by a press: show the bar straight away, even for the usually quiet lists
+    const loud = isApi && (!QUIET_REQUEST.test(url0) || asked);
+    if (loud) GlobalBar.start(asked);
     let res;
     try { res = await inner(input, init); } finally { if (loud) GlobalBar.end(); }
     try {

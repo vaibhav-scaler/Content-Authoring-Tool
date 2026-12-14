@@ -17,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=51.38">
+  <link rel="stylesheet" href="styles.css?v=51.40">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -647,23 +647,15 @@
             <div id="cardsStream" class="script-sections-flow"></div>
 
             <!-- Interactive Section Progress & Gate Controls -->
-            <div id="sectionGateContainer" class="hidden"
-              style="margin: 28px 0; padding: 20px 24px; background: var(--bg-card); border: 1.5px dashed var(--primary-color); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px;">
-              <div>
-                <h4 id="sectionGateTitle"
-                  style="font-size: 1.05rem; font-weight: 700; color: var(--text-primary); margin: 0 0 4px 0;">Section 1
-                  Drafted</h4>
-                <p id="sectionGateSubtitle" style="font-size: 0.86rem; color: var(--text-secondary); margin: 0;">Review
-                  section above. Click GTG to draft next, or Prompt Assist to tweak.</p>
+            <div id="sectionGateContainer" class="section-gate hidden">
+              <div class="sg-main">
+                <h4 id="sectionGateTitle" class="sg-title">Card 1 written</h4>
+                <p id="sectionGateSubtitle" class="sg-sub">Read it above, then continue.</p>
+                <div class="sg-progress" aria-hidden="true"><i id="sectionGateBar"></i></div>
               </div>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <button id="sectionChatAssistBtn" class="btn btn-secondary" onclick="promptCurrentSectionAssist()"
-                  style="padding: 7px 16px; font-size: 0.84rem; font-weight: 600;">Prompt Assist</button>
-                <button id="sectionRethinkBtn" class="btn btn-secondary" onclick="rethinkCurrentSection()"
-                  style="padding: 7px 16px; font-size: 0.84rem; font-weight: 600;">ReThink</button>
-                <button id="sectionGtgBtn" class="btn btn-primary" onclick="advanceNextSection()"
-                  style="padding: 7px 20px; font-size: 0.84rem; font-weight: 700; background: var(--success-color); border-color: var(--success-color);">[GTG
-                  Section] & Draft Next</button>
+              <div class="sg-actions">
+                <button id="sectionRethinkBtn" type="button" class="sg-quiet" onclick="rethinkCurrentSection()" title="Throw this card away and write it again from scratch">Write again</button>
+                <button id="sectionGtgBtn" type="button" class="btn btn-primary" onclick="advanceNextSection()">Draft next card</button>
               </div>
             </div>
 
@@ -1895,7 +1887,7 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=74.31"></script>
+  <script src="app.js?v=74.36"></script>
 </body>
 
 </html>

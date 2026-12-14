@@ -8253,6 +8253,8 @@ def submit_script_to_mo(
         raise HTTPException(status_code=409, detail="Run the AI review first. A script goes to the Module Owner after the AI review has checked it and you have read what it found.")
 
     script.status = "MO Approval"
+    for card_ in script.cards:                      # a card is approved when the author moves on from it; the last one is approved by submitting the script
+        card_.is_approved = True
     actor_name = actor.name
 
     cls = script.class_entity
@@ -8912,15 +8914,17 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
                     if (r && r.catch) r.catch(function () {{}});
                 }} catch (e) {{}}
             }};
+            var seenBanner = function () {{ try {{ return !!sessionStorage.getItem('fsBannerSeen'); }} catch (e) {{ return false; }} }};
+            var markBanner = function () {{ try {{ sessionStorage.setItem('fsBannerSeen', '1'); }} catch (e) {{}} }};
             var sync = function () {{
                 var label = document.getElementById('fsBtnLabel'), banner = document.getElementById('fsBanner');
                 if (label) label.textContent = active() ? 'Exit full screen' : 'Full screen';
-                if (banner) banner.style.display = (!active() && supported && !sessionStorage.getItem('fsBannerSeen')) ? 'flex' : 'none';
+                if (banner) banner.style.display = (!active() && supported && !seenBanner()) ? 'flex' : 'none';
             }};
             if (supported) {{
                 document.getElementById('fsBtn').style.display = '';
-                document.addEventListener('fullscreenchange', function () {{ sessionStorage.setItem('fsBannerSeen', '1'); sync(); }});
-                document.addEventListener('webkitfullscreenchange', function () {{ sessionStorage.setItem('fsBannerSeen', '1'); sync(); }});
+                document.addEventListener('fullscreenchange', function () {{ markBanner(); sync(); }});
+                document.addEventListener('webkitfullscreenchange', function () {{ markBanner(); sync(); }});
                 document.addEventListener('keydown', function (ev) {{
                     var t = ev.target;
                     if ((ev.key === 'f' || ev.key === 'F') && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) {{ ev.preventDefault(); window.toggleFullScreen(); }}
