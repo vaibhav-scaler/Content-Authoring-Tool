@@ -6002,3 +6002,62 @@ a.sme-crumb-page:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px
 .loader-bar { height: 6px; background: rgba(148, 163, 184, .3); border-radius: 999px; overflow: hidden; }
 .loader-bar span { display: block; height: 100%; width: 0; background: #0369a1; border-radius: 999px; transition: width .5s linear; }
 .loader-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font-size: .85rem; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+
+/* the class-length check: one row, message on the left and the action on the right */
+#outlineGate .time-fix { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin: 0 0 16px; padding: 12px 0; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; font-size: .9rem; line-height: 1.5; color: #475569; }
+#outlineGate .time-fix-text { flex: 1 1 360px; min-width: 0; }
+#outlineGate .time-fix-hint { color: #64748b; }
+#outlineGate .time-fix-actions { display: flex; align-items: center; gap: 14px; margin: 0; flex: none; }
+#outlineGate .time-fix-btn { min-height: 36px; padding: 0 16px; }
+#outlineGate .time-fix { border-top: 0; padding-top: 4px; }
+
+
+/* Script header: one main button, the rest under "More"; the details on their own full-width line */
+.sv-head { align-items: center; row-gap: 6px; }
+.sv-head .sv-meta { flex: 1 0 100%; order: 3; margin-top: 0; font-size: .92rem; color: #64748b; }
+.sv-submit { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.sv-submit-row { display: flex; align-items: center; gap: 8px; }
+.sv-submit-hint { font-size: .82rem; color: #64748b; }
+.sv-submit-hint.hidden { display: none; }
+.sv-actions .btn.sv-quiet, .air .btn.sv-quiet { background: #fff; color: #0f172a; border: 1px solid #cbd5e1; box-shadow: none; }
+.sv-actions .btn.sv-quiet:hover:not(:disabled), .air .btn.sv-quiet:hover { background: #f1f5f9; }
+.sv-actions .btn.sv-quiet:disabled { opacity: .6; cursor: not-allowed; }
+.sv-more { position: relative; }
+.sv-more-toggle { background: #fff !important; border: 1px solid #cbd5e1 !important; color: #0f172a !important; box-shadow: none !important; }
+.sv-more-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #b45309; margin-left: 6px; vertical-align: middle; }
+.sv-more-panel { position: absolute; right: 0; top: calc(100% + 6px); min-width: 230px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 10px 28px rgba(15,23,42,.12); padding: 6px; z-index: 60; display: flex; flex-direction: column; }
+.sv-more-panel.hidden { display: none; }
+.sv-more-item { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 9px 12px; font: inherit; font-size: .9rem; color: #0f172a; cursor: pointer; }
+.sv-more-item:hover, .sv-more-item:focus-visible { background: #f1f5f9; outline: none; }
+.sv-more-panel .download-dropdown-wrap { display: block; width: 100%; }
+.sv-more-panel .download-dropdown-menu { position: static; box-shadow: none; border: 0; border-top: 1px solid #e2e8f0; border-radius: 0; margin: 4px 0 2px; padding: 4px 0 0; min-width: 0; }
+
+/* AI review: a compact strip */
+.air { padding: 12px 18px; margin-bottom: 16px; }
+.air-head { align-items: center; gap: 14px; flex-wrap: nowrap; }
+.air-main { min-width: 0; flex: 1; }
+.air-title { font-size: 1rem; gap: 8px; }
+.air-state { padding: 0; border: 0; background: none !important; border-radius: 0; font-size: .9rem; font-weight: 500; color: #64748b; }
+.air-state::before { content: "\00b7"; margin-right: 8px; color: #94a3b8; }
+.air-state.ok { color: #15803d; } .air-state.warn { color: #92400e; }
+.air-sub { margin-top: 2px; font-size: .88rem; max-width: none; }
+.air-btns { flex: none; }
+.air-reviewers { margin-top: 4px; font-size: .84rem; color: #64748b; }
+@media (max-width: 700px) { .air-head { flex-wrap: wrap; } .sv-submit { align-items: flex-start; } }
+
+/* the reason Submit is not ready: a small note on hover, and on click */
+#submitToMoBtn { position: relative; }
+#submitToMoBtn[data-blocked]::after { content: attr(data-blocked); position: absolute; right: 0; top: calc(100% + 8px); background: #0f172a; color: #fff; font-size: .82rem; font-weight: 500; line-height: 1.3; padding: 6px 10px; border-radius: 6px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 70; }
+#submitToMoBtn[data-blocked]:hover::after, #submitToMoBtn[data-blocked]:focus-visible::after, #submitToMoBtn.sv-show-tip::after { opacity: 1; }
+#submitToMoBtn[aria-disabled="true"] { cursor: not-allowed; }
+
+/* the download list opens beside the More menu instead of pushing the other items down */
+.sv-more-panel .download-dropdown-wrap { position: static; }
+.sv-more-panel .download-dropdown-menu { position: absolute; right: calc(100% + 6px); top: 0; width: 270px; min-width: 0; margin: 0; padding: 6px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 10px 28px rgba(15,23,42,.12); }
+.sv-more-panel .download-dropdown-menu.hidden { display: none !important; }
+#downloadDropdownBtn[aria-expanded="true"], #downloadDropdownBtn.open { background: #f1f5f9; }
+@media (max-width: 700px) { .sv-more-panel .download-dropdown-menu { position: static; width: auto; box-shadow: none; border: 0; border-top: 1px solid #e2e8f0; border-radius: 0; } }
+
+/* a returning person sees a quiet loading line, not the sign-in page, until the tool knows who they are */
+html.booting body > *:not(script):not(style):not(#universalLoader) { visibility: hidden !important; }       /* nothing of the tool shows until the page they were on is ready, so a refresh does not pass through the dashboard */
+html.booting body::after { content: "Loading..."; position: fixed; visibility: visible; left: 0; right: 0; top: 40%; text-align: center; color: #64748b; font-size: 1rem; }

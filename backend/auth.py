@@ -35,7 +35,7 @@ from database import SyncSessionLocal, get_db
 from models import Program, User
 
 COOKIE = "scaler_session"
-SESSION_HOURS = 8
+SESSION_HOURS = float(os.getenv("SESSION_HOURS") or 8)          # how long one sign-in lasts; after that the person signs in again
 REQUESTABLE_ROLES = ("sme", "mo", "pm")
 
 current_user_id: contextvars.ContextVar = contextvars.ContextVar("current_user_id", default=None)
@@ -239,7 +239,7 @@ def google_sign_in(body: GoogleBody, request: Request, response: Response, db: S
         db.commit()
         db.refresh(user)
     secure = request.headers.get("x-forwarded-proto", "").startswith("https") or request.url.scheme == "https"
-    response.set_cookie(COOKIE, make_session(user.id), max_age=SESSION_HOURS * 3600, httponly=True, samesite="lax", secure=secure, path="/")
+    response.set_cookie(COOKIE, make_session(user.id), max_age=int(SESSION_HOURS * 3600), httponly=True, samesite="lax", secure=secure, path="/")
     return {"user": _out(user), "status": user.status or "active"}
 
 

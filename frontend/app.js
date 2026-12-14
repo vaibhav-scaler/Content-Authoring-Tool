@@ -565,6 +565,7 @@ function signOutCurrentUser() {
   if (typeof confirmLeaveGenerator === "function" && !confirmLeaveGenerator()) return;
   recordClientActivity("User Sign-Out", "Signed out");
   localStorage.removeItem("scaler_last_seen");
+  localStorage.removeItem("scaler_signed_in_at");
   localStorage.removeItem("scaler_active_user_id");
   try { sessionStorage.removeItem("sme_generator_draft"); localStorage.removeItem("admin_dashboard_tab"); if (currentUser) sessionStorage.removeItem(`scaler_dash_tab_${currentUser.id}`); } catch (e) { /* nothing stored */ }
   if (authConfig.mode === "google") { fetch(`${API_BASE}/auth/logout`, { method: "POST" }).catch(() => {}); if (firebaseParts) firebaseParts.lib.signOut(firebaseParts.auth).catch(() => {}); }     // the signed cookie is cleared by the server
@@ -686,6 +687,7 @@ async function submitScalerCompanyLogin() {
       if (pendingHash) { const wanted = pendingHash; pendingHash = ""; await restoreScreenAfterReload(wanted); }      // the link they came with, if they may open it
       routeBootDone();
       localStorage.setItem("scaler_last_seen", String(Date.now()));       // a fresh sign-in is not a "return": a reload right after it records nothing
+      localStorage.setItem("scaler_signed_in_at", String(Date.now()));    // the email sign-in ends after DEMO_SESSION_HOURS, like the Google one
       recordClientActivity("User Sign-In", `Signed into ${targetUser.role.toUpperCase()} portal`);
     } else {
       fail(`We could not find an account for ${email}. Check the address, or ask your administrator to add it.`);
@@ -709,6 +711,7 @@ function quickFillScalerLogin(email) {
 window.quickFillScalerLogin = quickFillScalerLogin;
 
 // ---- sign-in with Google (when the server has AUTH_MODE=google). The server keeps the signed session in a cookie; the page never decides who someone is.
+const DEMO_SESSION_HOURS = 8;                                  // the same length as the Google session (SESSION_HOURS on the server)
 let authConfig = { mode: "demo" }, accessUser = null, sessionEnding = false;
 
 async function loadAuthConfig() {
@@ -945,7 +948,12 @@ async function initUsersAndRoles() {
     const pRes = await fetch(`${API_BASE}/programs`);
     allSystemPrograms = await pRes.json();
 
-    const savedId = localStorage.getItem("scaler_active_user_id");
+    let savedId = localStorage.getItem("scaler_active_user_id");
+    let sessionRanOut = false;
+    if (savedId && Date.now() - Number(localStorage.getItem("scaler_signed_in_at") || 0) > DEMO_SESSION_HOURS * 3600 * 1000) {      // signed in too long ago (or before this rule existed): sign in again
+      localStorage.removeItem("scaler_active_user_id"); localStorage.removeItem("scaler_signed_in_at");
+      savedId = null; sessionRanOut = true;
+    }
     let savedUser = null;
     if (savedId) {
       // Only the signed-in user's own profile is fetched; the user directory is Admin-only
@@ -986,6 +994,7 @@ async function initUsersAndRoles() {
     } else {
       routeBootDone();
       showHomeDashboard();
+      if (sessionRanOut) { const note = document.getElementById("hpExpired"); if (note) note.classList.remove("hidden"); }
     }
   } catch (err) {
     console.error("Error initializing users:", err);
@@ -1977,7 +1986,7 @@ function setUrl(hash, push) {
   if ((location.hash || "") === want) return;
   history[push && !routeBooting ? "pushState" : "replaceState"]({ route: want }, "", want || (location.pathname + location.search));   // first screens replace, later ones add a step for Back
 }
-function routeBootDone() { routeBooting = false; }
+function routeBootDone() { routeBooting = false; document.documentElement.classList.remove("booting"); }
 function saveGeneratorDraft() {
   if (!currentUser || currentUser.role !== "sme" || smeRevising) return;
   const v = (id) => document.getElementById(id)?.value || "";
@@ -2707,6 +2716,15 @@ async function onClassChange(e) {
 // 2. SCRIPT INITIALIZATION & OUTLINE GENERATION
 // ==============================================================================
 
+// A button that starts a long job is switched off at once and comes back when the job ends, so a second click cannot start it twice
+function holdButton(btn, busyText) {
+  if (!btn) return () => {};
+  const was = { text: btn.textContent, disabled: btn.disabled };
+  btn.disabled = true;
+  if (busyText) btn.textContent = busyText;
+  return () => { btn.textContent = was.text; btn.disabled = was.disabled; };
+}
+
 async function onInitScript() {
   const classSel = document.getElementById("classSelect");
   const classId = classSel?.value;
@@ -2784,6 +2802,7 @@ async function onInitScript() {
   }
 
 
+  const releaseInit = holdButton(document.getElementById("initScriptBtn"), "Generating...");
   try {
     showLoader("Initializing Script & Querying Memory Ledger...");
 
@@ -2849,6 +2868,7 @@ async function onInitScript() {
   } catch (err) {
     alert("Error initializing script: " + err);
   } finally {
+    releaseInit();
     hideLoader();
   }
 }
@@ -2903,17 +2923,17 @@ function renderOutlineGate(outlineData) {
   if (outlineData.time_check && outlineData.time_check.status === "ok" && outlineMinutesUndo) {         // balanced, and it can still be undone
     const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.className = "time-fix";
     box.innerHTML = `<div class="time-fix-text" role="status">The card minutes now add up to ${Math.round(outlineData.time_check.target)} min.</div>
-      <div class="time-fix-actions"><button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo the last balance</button></div>`;
+      <div class="time-fix-actions"><button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo</button></div>`;
     const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(box, list);
   }
   if (outlineData.time_check && outlineData.time_check.status !== "ok") {
     const box = document.createElement("div"); box.id = "outlineTimeCheck"; box.className = "time-fix";
     const tc = outlineData.time_check, target = Math.round(tc.target), gap = Math.abs(tc.gap).toFixed(1).replace(/\.0$/, "");
     const short = tc.status === "under";
-    box.innerHTML = `<div class="time-fix-text" role="status"><strong>${short ? "Under" : "Over"} the class length.</strong> The outline adds up to ${Number(tc.minutes).toFixed(1).replace(/\.0$/, "")} min, which is ${gap} min ${short ? "under" : "over"} your ${target}-minute class. Fix it in one click, or use Edit or Chat on a card.</div>
+    box.innerHTML = `<div class="time-fix-text" role="status"><strong>${short ? "Under" : "Over"} the class length.</strong> The outline is ${Number(tc.minutes).toFixed(1).replace(/\.0$/, "")} of ${target} min, ${gap} min ${short ? "short" : "over"}. <span class="time-fix-hint">Use Edit or Chat on a card, or fix it in one click.</span></div>
       <div class="time-fix-actions">
         <button type="button" class="time-fix-btn" onclick="balanceOutlineMinutes()">Balance to ${target} min</button>
-        ${outlineMinutesUndo ? `<button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo the last balance</button>` : ""}
+        ${outlineMinutesUndo ? `<button type="button" class="time-fix-link" onclick="undoOutlineBalance()">Undo</button>` : ""}
       </div>`;
     const list = document.getElementById("outlineCardsList"); if (list && list.parentNode) list.parentNode.insertBefore(box, list);
   }
@@ -3590,6 +3610,7 @@ async function onOutlineRethink() {
   });
   if (feedback === null) return;
 
+  const releaseRethink = holdButton(document.getElementById("outlineRethinkBtn"), "Regenerating...");
   try {
     showLoader("Lumen is reworking the outline...");
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/action`, {
@@ -3611,6 +3632,7 @@ async function onOutlineRethink() {
   } catch (err) {
     alert("The outline was not changed. " + (err.message || err));
   } finally {
+    releaseRethink();
     hideLoader();
   }
 }
@@ -3641,14 +3663,19 @@ async function onOutlineGtg() {
   const tc = window.__outlineTimeCheck;
   if (tc && tc.status !== "ok" && !confirm(tc.message + "\n\nApprove the outline anyway?")) return;
   if (!confirm("Are you sure you want to approve the Outline (GTG) and start drafting Card 1?")) return;
+  const releaseGtg = holdButton(document.getElementById("outlineGtgBtn"), "Approving...");
   try {
     showLoader("Lumen is approving the outline and drafting card 1...");
 
-    await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/action`, {
+    const gtgRes = await fetch(`${API_BASE}/scripts/${currentScriptId}/outline/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "GTG" })
     });
+    if (gtgRes.status === 409) {                                 // the same outline is already being approved (another click or tab): do not write Card 1 a second time
+      alert(await responseProblem(gtgRes));
+      return;
+    }
 
     currentDraftSectionIndex = 1;
     totalSectionsCount = (currentOutlineCards && currentOutlineCards.length) ? currentOutlineCards.length : 14;
@@ -3664,6 +3691,8 @@ async function onOutlineGtg() {
     console.error("Error drafting Card 1:", err);
     await loadScriptStudioView();
   } finally {
+    releaseGtg();
+    syncOutlineReviewGate();
     hideLoader();
   }
 }
@@ -3829,6 +3858,7 @@ function applyScriptStatus(script) {
     if (gtgBanner) gtgBanner.classList.remove("hidden");
     if (moGtgBtn) moGtgBtn.classList.add("hidden");
     if (submitToMoBtn) submitToMoBtn.classList.add("hidden");
+    setSubmitHint("");
   } else if (isMoApproval) {
     updateScriptStatusBadge("Pending MO Review", "status-mo-approval");
     if (gtgBanner) gtgBanner.classList.add("hidden");
@@ -3837,6 +3867,8 @@ function applyScriptStatus(script) {
       submitToMoBtn.disabled = true;
       submitToMoBtn.innerHTML = `<span>Submitted to MO</span>`;
       submitToMoBtn.style.opacity = "0.75";
+      submitToMoBtn.classList.remove("sv-quiet");
+      setSubmitHint("");
     }
     if (moGtgBtn) moGtgBtn.classList.toggle("hidden", !isOwner);
   } else {
@@ -3846,14 +3878,39 @@ function applyScriptStatus(script) {
     if (gtgBanner) gtgBanner.classList.add("hidden");
     if (submitToMoBtn) {
       submitToMoBtn.classList.remove("hidden");
-      submitToMoBtn.disabled = !reviewed;
+      submitToMoBtn.disabled = false;                      // stays clickable so the reason can be shown on hover and on click
       submitToMoBtn.innerHTML = `${submitIcon}<span>Submit to MO</span>`;
-      submitToMoBtn.style.opacity = reviewed ? "1" : "0.6";
-      submitToMoBtn.title = reviewed ? "Send the script to the Module Owner for approval" : "Run the AI review first. A script goes to the Module Owner after the AI review.";
+      submitToMoBtn.style.opacity = "1";
+      submitToMoBtn.title = "";
+      submitToMoBtn.classList.toggle("sv-quiet", !reviewed);                 // only one button is the main one: the review first, then Submit
+      document.getElementById("airRunBtn")?.classList.toggle("sv-quiet", reviewed);
+      setSubmitHint(reviewed ? "" : "Run the AI review first.");
     }
     if (moGtgBtn) moGtgBtn.classList.add("hidden");
   }
 }
+
+function setSubmitHint(text) {                       // the reason Submit cannot be used yet: shown on hover and on click, not all the time
+  const btn = document.getElementById("submitToMoBtn");
+  if (!btn) return;
+  if (text) btn.setAttribute("data-blocked", text); else btn.removeAttribute("data-blocked");
+  btn.setAttribute("aria-disabled", text ? "true" : "false");
+}
+// the "More" menu in the script header
+window.toggleSvMore = function (ev) {
+  if (ev) ev.stopPropagation();
+  const panel = document.querySelector("#svMore .sv-more-panel"), btn = document.querySelector("#svMore .sv-more-toggle");
+  if (!panel) return;
+  const open = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !open);
+  btn?.setAttribute("aria-expanded", String(open));
+};
+function closeSvMore() {
+  document.querySelector("#svMore .sv-more-panel")?.classList.add("hidden");
+  document.querySelector("#svMore .sv-more-toggle")?.setAttribute("aria-expanded", "false");
+}
+document.addEventListener("click", (e) => { if (!e.target.closest || !e.target.closest("#svMore")) closeSvMore(); else if (e.target.closest(".sv-more-item") && !e.target.closest("#downloadDropdownBtn")) closeSvMore(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSvMore(); });
 
 // ---- the AI review: who reviewed, what they found and what the AI fixed. The author runs it; the author and the Module Owner both read it.
 const AIR_SEVERITY = { blocker: "Blocker", major: "Major", minor: "Minor", info: "Note" };
@@ -3919,12 +3976,16 @@ function renderAiReviewPanel(script, review) {
   if (applyBtn) { applyBtn.classList.toggle("hidden", !(canRun && ran && !missing && waiting && review.cards_hash)); applyBtn.disabled = false; applyBtn.textContent = waiting ? `Apply AI fixes (${waiting})` : "Apply AI fixes"; }
   if (state) { state.textContent = ran ? (missing ? "Review incomplete" : review.passed ? "Passed" : "Needs your attention") : "Not run yet"; state.className = "air-state " + (ran ? (missing ? "warn" : review.passed ? "ok" : "warn") : ""); }
   if (sub) {
+    const items = ran ? aiChecklistItems(review) : [];
+    const cnt = (...st) => items.filter(i => st.includes(i.status)).length;
+    const toFix = cnt("todo", "open", "new"), done = cnt("applied", "fixed"), manual = cnt("manual");
+    const summary = [toFix ? `${toFix} to fix` : "", done ? `${done} resolved` : "", manual ? `${manual} need${manual === 1 ? "s" : ""} you` : ""].filter(Boolean).join(" \u00b7 ") || "No problems found";
     sub.textContent = ran
       ? (missing
           ? `${missing} of ${review.reviews.length - 1} reviewers could not run, so there is no score. Run the review again. \u00b7 ${parseServerTime(review.at).toLocaleString()}`
-          : `${Number(review.score).toFixed(1)}/10 \u00b7 ${review.since_last ? `since the last review: ${review.since_last.fixed} fixed, ${review.since_last.still_open} still open, ${review.since_last.new} new \u00b7 ` : ""}${review.repairs ? `the AI has fixed the script ${review.repairs} ${review.repairs === 1 ? "time" : "times"}` : "your script was not changed"} \u00b7 ${parseServerTime(review.at).toLocaleString()}`)
+          : `${summary} \u00b7 ${Number(review.score).toFixed(1)}/10 \u00b7 ${parseServerTime(review.at).toLocaleString()}`)
       : (outOfDate ? "The last review was of an earlier version of the script, so it is not shown. Run the review again to see the current findings."
-                   : "Run it before you submit to the Module Owner. The reviewers read the whole script and list what needs fixing. Nothing in your script is changed.");
+                   : "Run it before you submit to the Module Owner. Nothing in your script is changed.");
   }
   window.__lastReview = review;
   const refs = referencesToCheck();
@@ -3938,7 +3999,7 @@ function renderAiReviewPanel(script, review) {
   if (body) {
     const chosen = (review && review.lenses) || [];
     body.innerHTML = ran ? (aiChecklistHtml(review) ? aiChecklistHtml(review) + `<details class="air-details"><summary>Show what each reviewer found</summary>${aiReviewBodyHtml(review)}</details>` : aiReviewBodyHtml(review))
-      : `<div class="air-chips">${(chosen.length ? chosen : Object.keys(AIR_LENS_LABEL)).map(k => `<span class="air-chip">${escapeHtml(AIR_LENS_LABEL[k] || k)}</span>`).join("")}</div>`;
+      : `<div class="air-reviewers">Reviewers: ${(chosen.length ? chosen : Object.keys(AIR_LENS_LABEL)).map(k => escapeHtml(AIR_LENS_LABEL[k] || k)).join(", ")}</div>`;
   }
 }
 async function loadAiReview(script) {
@@ -5868,6 +5929,7 @@ async function updateSmeCount() {
     const n = data.items.length + data.kit_gaps.length;
     badge.textContent = String(n);
     badge.style.display = n ? "inline-block" : "none";
+    const dot = document.getElementById("svMoreDot"); if (dot) dot.style.display = n ? "inline-block" : "none";
   } catch (e) { badge.style.display = "none"; }
 }
 
@@ -6071,6 +6133,12 @@ function onMoSignOff() {
 }
 
 window.submitScriptToMo = async function () {
+  const sbtn = document.getElementById("submitToMoBtn");
+  if (sbtn && sbtn.getAttribute("data-blocked")) {      // not reviewed yet: say why instead of submitting
+    sbtn.classList.add("sv-show-tip");
+    setTimeout(() => sbtn.classList.remove("sv-show-tip"), 3000);
+    return;
+  }
   if (!currentScriptId) {
     alert("No active script selected to submit.");
     return;

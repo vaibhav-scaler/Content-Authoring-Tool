@@ -2,6 +2,9 @@
 <html lang="en">
 
 <head>
+  <script>/* someone signed in before: do not flash the sign-in page while the workspace loads */
+    try { if (localStorage.getItem("scaler_active_user_id")) { document.documentElement.classList.add("booting"); setTimeout(function () { document.documentElement.classList.remove("booting"); }, 20000); } } catch (e) {}
+  </script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Scaler AI Script Studio | Production Authoring Platform</title>
@@ -14,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=51.29">
+  <link rel="stylesheet" href="styles.css?v=51.36">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -561,34 +564,40 @@
               <h2 id="studioClassTitle" class="studio-title">Class</h2>
               <span id="svStatus" class="sv-pill">Draft</span>
             </div>
-            <div id="svMeta" class="sv-meta"></div>
             <!-- Hidden compatibility hooks for progress -->
             <span id="studioCardProgress" style="display: none;"></span>
             <span id="studioScorePill" style="display: none;"></span>
             <span id="smeActiveScriptStatusPill" style="display: none;"></span>
           </div>
           <div class="studio-controls sv-actions">
-            <button id="submitToMoBtn" class="btn btn-primary sv-primary" onclick="submitScriptToMo()"
-              title="Send the finished script to the Module Owner for review">
-              <span>Submit to MO</span>
-            </button>
-            <button id="moGtgBtn" class="btn btn-primary sv-primary hidden" onclick="approveScriptDirectly(currentScriptId)"
-              title="Approve this script (Module Owner)">
-              <span>Approve</span>
-            </button>
-
-            <div class="download-dropdown-wrap" id="scriptDownloadDropdownWrap">
-              <button id="downloadDropdownBtn" class="btn btn-secondary" onclick="toggleDownloadDropdown(event)" title="Download the script">
-                <span>Download</span> <span class="dropdown-caret">&#9662;</span>
-              </button>
-              <div id="downloadDropdownMenu" class="download-dropdown-menu hidden">
-                <!-- Populated dynamically based on Program / Track / Subject -->
+            <div class="sv-submit">
+              <div class="sv-submit-row">
+                <button id="submitToMoBtn" class="btn btn-primary sv-primary" onclick="submitScriptToMo()"
+                  title="Send the finished script to the Module Owner for review">
+                  <span>Submit to MO</span>
+                </button>
+                <button id="moGtgBtn" class="btn btn-primary sv-primary hidden" onclick="approveScriptDirectly(currentScriptId)"
+                  title="Approve this script (Module Owner)">
+                  <span>Approve</span>
+                </button>
+                <div class="sv-more" id="svMore">
+                  <button type="button" class="btn btn-secondary sv-more-toggle" aria-haspopup="menu" aria-expanded="false" onclick="toggleSvMore(event)">More <span id="svMoreDot" class="sv-more-dot" style="display:none" title="The script is waiting for something from you"></span></button>
+                  <div class="sv-more-panel hidden" role="menu">
+                    <div class="download-dropdown-wrap" id="scriptDownloadDropdownWrap">
+                      <button id="downloadDropdownBtn" type="button" class="sv-more-item" role="menuitem" onclick="toggleDownloadDropdown(event)" title="Download the script">
+                        <span>Download</span> <span class="dropdown-caret">&#9662;</span>
+                      </button>
+                      <div id="downloadDropdownMenu" class="download-dropdown-menu hidden">
+                        <!-- Populated dynamically based on Program / Track / Subject -->
+                      </div>
+                    </div>
+                    <button id="smeItemsBtn" type="button" class="sv-more-item" role="menuitem" onclick="openSmeItems()" title="Facts only you know, such as your name and role, that the script is waiting for">Needs from the SME <span id="smeItemsCount" class="sme-count" style="display: none;">0</span></button>
+                    <button id="scriptSettingsBtn2" type="button" class="sv-more-item" role="menuitem" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
+                    <button id="shareLinkBtn" type="button" class="sv-more-item" role="menuitem" onclick="onShareLink()" title="Copy the link to this script">Share link</button>
+                  </div>
+                </div>
               </div>
             </div>
-
-            <button id="smeItemsBtn" class="btn btn-secondary" onclick="openSmeItems()" title="Facts only you know, such as your name and role, that the script is waiting for">Needs from the SME <span id="smeItemsCount" class="sme-count" style="display: none;">0</span></button>
-            <button id="scriptSettingsBtn2" class="btn btn-secondary" onclick="openScriptSettings()" title="Change the programming language, quiz types, running example and style of this script">Script settings</button>
-            <button id="shareLinkBtn" class="btn btn-secondary" onclick="onShareLink()" title="Copy the link to this script">Share link</button>
 
             <!-- Hidden compatibility hooks -->
             <button id="copyScriptBtn" style="display: none;"></button>
@@ -597,16 +606,17 @@
             <button id="exportMdBtn" style="display: none;"></button>
             <button id="runReviewBtn" style="display: none;"></button>
           </div>
+          <div id="svMeta" class="sv-meta"></div>
         </div>
 
-        <!-- AI review: who reviewed, what they found, and what the AI fixed -->
+        <!-- AI review: a compact strip. Who reviewed, what they found, and what the AI fixed show below it -->
         <section id="aiReviewPanel" class="air hidden">
           <div class="air-head">
-            <div>
+            <div class="air-main">
               <h3 class="air-title">AI review <span id="airState" class="air-state"></span></h3>
               <div id="airSub" class="air-sub"></div>
             </div>
-            <span class="air-btns"><button type="button" id="airApplyBtn" class="btn btn-primary hidden" onclick="applyAiFixes()">Apply AI fixes</button>
+            <span class="air-btns"><button type="button" id="airApplyBtn" class="btn btn-secondary hidden" onclick="applyAiFixes()">Apply AI fixes</button>
             <button type="button" id="airRunBtn" class="btn btn-primary" onclick="runAiReview()">Run AI review</button></span>
           </div>
           <div id="airProgress" class="air-progress hidden"></div>
@@ -1885,7 +1895,7 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=74.23"></script>
+  <script src="app.js?v=74.29"></script>
 </body>
 
 </html>
