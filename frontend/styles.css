@@ -6059,5 +6059,5 @@ a.sme-crumb-page:focus-visible { outline: 2px solid #0284c7; outline-offset: 3px
 @media (max-width: 700px) { .sv-more-panel .download-dropdown-menu { position: static; width: auto; box-shadow: none; border: 0; border-top: 1px solid #e2e8f0; border-radius: 0; } }
 
 /* a returning person sees a quiet loading line, not the sign-in page, until the tool knows who they are */
-html.booting body > *:not(script):not(style):not(#universalLoader) { visibility: hidden !important; }       /* nothing of the tool shows until the page they were on is ready, so a refresh does not pass through the dashboard */
+html.booting body > *:not(script):not(style) { visibility: hidden !important; }       /* nothing of the tool shows until the page they were on is ready, so a refresh does not pass through the dashboard */
 html.booting body::after { content: "Loading..."; position: fixed; visibility: visible; left: 0; right: 0; top: 40%; text-align: center; color: #64748b; font-size: 1rem; }
