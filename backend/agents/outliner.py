@@ -34,12 +34,13 @@ Propose a card-level outline for {class_title}. Do not write card content yet.
 
 STEPS
 1. Map every agenda item and learning outcome to one or more cards.
-2. Dynamically pick an authentic, relatable running system and analogies tailored to what this class's agenda covers.
-   The running example and analogy do not have to be Swiggy; they can be ANY relatable everyday system that anyone can immediately understand
+2. Use the running example given for this class as the one example of the whole class. If none is given, pick one authentic, relatable running system tailored to what this class's agenda covers.
+   It can be ANY relatable everyday system that anyone can immediately understand
    (for example: UPI payment transfers, BookMyShow seat booking, WhatsApp messaging, train/bus reservation, grocery delivery, parcel courier tracking, or ATM withdrawals).
-   STRICT REQUIREMENT: The analogy MUST come from everyday real-world life that any student or engineer encounters daily.
+   Do NOT add a second, different everyday example beside it: when a card needs an analogy, it is the running example itself, shown in a new way.
+   STRICT REQUIREMENT: Any analogy MUST come from everyday real-world life that any student or engineer encounters daily.
    NEVER use esoteric, academic, or abstract analogies (such as rockets, fighter jets, particle accelerators, or nuclear reactors).
-   State clearly where each analogy breaks.
+   State clearly where the example is a simplification and where it breaks.
 3. Plan the difficulty climb for Track: {track} (Beginner | Intermediate | Advanced) to the target outcome,
    honouring the content mix ({beginner_pct}% beginner / {advanced_pct}% advanced).
 4. Compare against PAST_CLASSES and UPCOMING_CLASSES and flag overlap.

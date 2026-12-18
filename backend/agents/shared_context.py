@@ -214,9 +214,8 @@ RULES: List[Rule] = [
          "Interactions must work online: learners type answers in chat, and thumbs up or down is used only for "
          "binary checks. No show of hands, no pair work."),
     Rule("E4", "ENGAGEMENT", "review",
-         "Use analogies from learners' daily life (UPI, WhatsApp, food delivery, train booking, cinema tickets, "
-         "groceries, cricket and the IPL, banks, e-commerce). Use one per concept, carry it through, and name where it breaks. Never use abstract or exotic "
-         "analogies (rockets, particle physics, nuclear reactors)."),
+         "With a running example, it is the only example: name where it is simplified or breaks, and add no second everyday example beside it. With none, use one daily-life analogy "
+         "(UPI, WhatsApp, food delivery, train booking, cricket, banks), carried through. Never use abstract or exotic analogies (rockets, particle physics, nuclear reactors)."),
 
     # ---- Readability
     Rule("R1", "READABILITY", "auto",

@@ -4539,7 +4539,7 @@ SME DIRECTIVE:
 {(chr(10) + _script_settings.prompt_block(script) + chr(10)) if _script_settings.prompt_block(script) else ""}
 RULES:
 - Keep duration inside the range for the card type: {_assist_ranges()}.
-- Everyday daily-life analogies only (UPI, WhatsApp, train booking, food delivery).
+- Use the class's running example as the only example; do not bring in a second, different everyday example. Any analogy is everyday and daily-life, never exotic.
 - If the directive changes what the card is about or its title, change teaching_shape_note to match, so the title and the plan note always describe the same thing. Never leave the note about a different topic.
 - Return ONLY valid JSON representing the updated card object.
 """

@@ -183,8 +183,8 @@ REFERENCES
 
 CONTINUITY
 - Keep running example names identical to APPROVED_SECTIONS.
-- Use ONLY grounded everyday daily-life analogies (UPI, WhatsApp, grocery/food delivery, train/movie booking).
-  STRICTLY NEVER use abstract/esoteric analogies like fighter jets, rockets, or particle physics.
+- With a running example, it is the ONLY example: explain every idea through it, and build any analogy from its own setting and data. Add no second everyday example
+  (UPI, food delivery, train booking) and no "everyday version" section. With no running example, use one grounded daily-life analogy and keep to it. Never use exotic ones (rockets, fighter jets, particle physics).
 - Do not reuse a form (words, diagram, quiz, applied) already used for the same idea.
 - Signpost the step up when difficulty rises.
 

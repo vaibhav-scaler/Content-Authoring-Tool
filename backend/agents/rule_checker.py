@@ -808,8 +808,8 @@ def check_script_craft(cards: List[Dict[str, Any]], running_example: Optional[st
                 out.append(_finding("all", "T4", "minor", f"The running example \"{running_example[:60]}\" appears in only {using} of {len(teaching)} teaching cards.",
                                     "Carry the same example, with the same names, through the class."))
     # E4 an everyday analogy somewhere in the class
-    if len(teaching) >= 3 and not any(_EVERYDAY.search(c.get("content_script") or "") for c in teaching):
-        out.append(_finding("all", "E4", "minor", "No analogy from everyday life was found.", "Use one analogy per concept from UPI, WhatsApp, food delivery, train booking or cricket."))
+    if not running_example and len(teaching) >= 3 and not any(_EVERYDAY.search(c.get("content_script") or "") for c in teaching):
+        out.append(_finding("all", "E4", "minor", "No analogy from everyday life was found.", "Use one everyday analogy (UPI, WhatsApp, food delivery, train booking or cricket) and keep to it."))
     # A2 sequences are labelled simplified in the first card, when the class draws flows
     first_spoken = next((c for c in cards if _kind(c) != "instructor_note"), None)
     if mermaids and first_spoken is not None and not re.search(r"simplif", " ".join(_sentences(spoken_text(first_spoken.get("content_script")))[:3]), re.I):

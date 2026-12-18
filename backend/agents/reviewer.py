@@ -39,7 +39,7 @@ LENS_SPECS = {
             "T2: Show obvious naive approach, break it with quantified failure, then name the fix.",
             "T3: Every claim must be followed by its 'so what' consequence in the next sentence. Check the next few sentences before reporting; a consequence given a sentence or two later counts.",
             "T4: One continuous running example; do not switch analogies midway.",
-            "E4: Analogies strictly from everyday daily life in India (UPI, WhatsApp, food delivery, train booking, cricket and the IPL, banks, e-commerce). Cricket is everyday, not esoteric. STRICTLY BAN esoteric analogies (like fighter jets, rockets, particle physics).",
+            "E4: When the class has a running example, it is the only example: report a card that brings in a second, different everyday example beside it (an \"everyday version\" with a food-delivery app, UPI, a train) as a minor finding, and never report a missing analogy. Only a class with no running example uses one analogy from everyday life in India (UPI, WhatsApp, food delivery, train booking, cricket and the IPL, banks, e-commerce). STRICTLY BAN esoteric analogies (like fighter jets, rockets, particle physics).",
             "T5: An idea comes back in a new form each time (words, then a diagram, then a quiz, then applied) and is never just repeated.",
             "R8: Address the learner as 'you' (em dashes are checked by code, so never report them)."
         ],
