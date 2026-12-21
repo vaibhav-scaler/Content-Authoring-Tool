@@ -6947,6 +6947,19 @@ def _regenerate_quiz_core(script_id: int, card_index: int, instruction: Optional
     quiz = clean_quiz(out) if isinstance(out, dict) else None
     problems = quiz_problems(quiz)
     if problems:
+        # the usual slip is a missing reason for one wrong option: ask once more, naming it, before giving up
+        try:
+            again = call_llm_json(messages=[{"role": "user", "content": prompt + "\n\nYOUR LAST QUIZ WAS INCOMPLETE: " + " ".join(problems)
+                                  + " Write the whole quiz again, with a short distractor_explanations entry for EVERY wrong option, keyed by its letter A to D."}],
+                                  max_tokens=1500, temperature=0.4, agent="quiz_regenerate", script_id=script_id)
+            retry = clean_quiz(again) if isinstance(again, dict) else None
+            if retry and not quiz_problems(retry) and not _quiz_off_topic(again, qtopic):
+                out, quiz, problems = again, retry, []
+        except LLMUnavailable:
+            raise
+        except Exception as e:
+            print(f"Quiz second try failed ({e}).")
+    if problems:
         raise HTTPException(status_code=502, detail="The AI's quiz was not complete (" + " ".join(problems) + ") so it was not used. The old quiz is unchanged; try again.")
     n = len(quiz["options"])
     shift = 1 + (card_index + int((old or {}).get("correct_option_index", 0) or 0)) % max(1, n - 1)      # 1 to n-1: always a different place

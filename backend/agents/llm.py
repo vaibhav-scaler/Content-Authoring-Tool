@@ -662,7 +662,37 @@ def parse_json_reply(text: str):
     end = max(raw.rfind("}"), raw.rfind("]"))
     if end < start:
         raise ValueError("the JSON in the reply is cut off")
-    return json.loads(raw[start:end + 1])
+    body = raw[start:end + 1]
+    try:
+        return json.loads(body)
+    except ValueError as first:
+        fixed = _loose_json(body)
+        if fixed is None:
+            raise first
+        return fixed
+
+
+def _loose_json(body: str):
+    """A reply that is almost JSON: single quotes or True/None (a Python dict), doubled braces ({{ ... }}) copied from a template, or keys with no quotes.
+    Tried only after json.loads has failed. Returns None when it still cannot be read."""
+    import ast
+    import re as _re
+    tries = [body]
+    if body.startswith("{{") and body.endswith("}}"):
+        tries.append(body[1:-1])
+    tries.append(_re.sub(r'([{,]\s*)([A-Za-z_][\w]*)(\s*:)', r'\1"\2"\3', body))        # {question: "..."}  ->  {"question": "..."}
+    for t in tries:
+        try:
+            return json.loads(t)
+        except ValueError:
+            pass
+        try:
+            out = ast.literal_eval(t)
+            if isinstance(out, (dict, list)):
+                return out
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            pass
+    return None
 
 
 def call_llm_json(
