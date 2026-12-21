@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from models import CardHistory, ScriptCard
 
-TRACKED = ("title", "stage_directions", "learner_faqs", "content_script", "code_snippet", "code_language", "quiz_json")
+TRACKED = ("title", "stage_directions", "content_script", "code_snippet", "code_language", "quiz_json")
 WITH_TIME = TRACKED + ("duration_mins",)    # the card's minutes ride along in a saved state, so Undo puts back the time an edit moved too (they never start a state by themselves)
 KEEP = 30                                  # the states kept per card, per stack
 SKIP = "skip_card_history"                 # set on a session while Undo or Redo writes the card, so that write is not recorded as a new change

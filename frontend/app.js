@@ -4562,7 +4562,7 @@ function timingChips(c) {
   }
   html += `<span class="script-meta-badge timing-badge" title="Planned length of this card">${c.duration_mins}m</span>`;
   if (c.spoken_words !== null && c.spoken_words !== undefined && c.words_max) {
-    const reads = c.spoken_words / (c.pace_wpm || SPEAKING_WORDS_PER_MINUTE);
+    const reads = c.spoken_words / SPEAKING_WORDS_PER_MINUTE;
     html += c.spoken_words > c.words_max
       ? `<span class="script-meta-badge" style="background:#fee2e2;color:#991b1b;" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Over time: reads in ~${reads.toFixed(1)} min</span>`
       : `<span class="script-meta-badge" style="background:#dcfce7;color:#166534;" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Fits: ~${reads.toFixed(1)} min</span>`;
@@ -4987,7 +4987,7 @@ function renderCardsStream(cards) {
           <div class="script-section-meta-tags">
             <span class="sh-phase">${escapeHtml(c.pedagogical_phase)}</span>
             <span class="sh-time" title="Where this card sits on the class clock, and its planned length">${timeText}</span>
-            ${over ? `<span class="sh-over" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Reads in ~${(c.spoken_words / (c.pace_wpm || SPEAKING_WORDS_PER_MINUTE)).toFixed(1)} min, over its time</span>` : ""}
+            ${over ? `<span class="sh-over" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Reads in ~${(c.spoken_words / SPEAKING_WORDS_PER_MINUTE).toFixed(1)} min, over its time</span>` : ""}
             ${approvalBadgeHtml}
           </div>
         </div>
@@ -5001,7 +5001,6 @@ function renderCardsStream(cards) {
         ${visualAt ? "" : visualHtml}
         ${codeAt ? "" : codeHtml}
         ${quizAt ? "" : quizHtml}
-        ${faqsCardHtml(c)}
         ${sourcesHtml}
 
         ${c.visual_missing ? `<div class="card-visual-missing" role="note">This card talks about a diagram, but it has none. <button type="button" class="script-card-action-btn" onclick="addCardVisual(${Number(c.card_index)})">Add the diagram</button></div>` : ""}
@@ -5058,7 +5057,6 @@ function generateScriptMarkdownString(cards) {
     if (c.content_script) {
       md += `${c.content_script}\n\n`;
     }
-    md += faqsMarkdown(c);
 
     if (c.visual_content) {
       if (c.visual_type === 'mermaid') {
@@ -5239,7 +5237,6 @@ function buildScriptPlainText(setupMarkdown = "") {
     }
 
     out += `[SPOKEN LECTURE DIALOGUE]:\n${markdownToPlain(dlResolveMarkers(c, c.content_script))}\n\n`;
-    out += faqsPlain(c);
 
     const note = dlVisualNote(c);
     if (note) out += `[${note.split(/(https?:\/\/\S+)/).map((part, i) => i % 2 ? part : part.toUpperCase()).join("")}]\n\n`;       // the diagram's source code is for the Markdown and Web page downloads; a teleprompter text gets its caption only
@@ -5601,7 +5598,6 @@ async function dlWord() {
     if (c.stage_directions) html += `<div class="cue"><div class="cue-tag">Instructor Staging Cue</div><div>${escapeHtml(c.stage_directions)}</div></div>`;
     html += `<div class="dialogue-title">Spoken Lecture Dialogue</div>`;
     html += formatCardText(c.content_script || "", c.sources);
-    if (cardFaqs(c).length) html += `<div class="cue"><div class="cue-tag">If a learner asks (instructor only, not read aloud)</div><ul>${cardFaqs(c).map(x => `<li><b>${escapeHtml(x.question)}</b> ${escapeHtml(x.answer)}</li>`).join("")}</ul></div>`;
     const pic = pictures[c.card_index];
     if (c.visual_type === "mermaid" && c.visual_content) {
       if (pic) {
@@ -5852,7 +5848,6 @@ function generateJupyterNotebook(setupMarkdown = "") {
       mdContent += `> **Instructor Cue:** ${c.stage_directions}\n\n`;
     }
     mdContent += `### Spoken Lecture Concept\n${dlResolveMarkers(c, c.content_script)}\n\n`;
-    mdContent += faqsMarkdown(c);
 
     const vnote = dlVisualNote(c);
     if (vnote) mdContent += `*${dlLinkMd(vnote)}*\n\n` + (c.visual_type === "mermaid" ? "```mermaid\n" + c.visual_content + "\n```\n\n" : "");
@@ -6050,32 +6045,6 @@ function renderEditCardParts(card) {
 function closeEditCardModal() { document.getElementById("cardEditModal")?.classList.add("hidden"); }
 window.closeEditCardModal = closeEditCardModal;
 
-// The instructor-only "If a learner asks" list of a card: [{question, answer}], shown beside the card and in the downloads, never part of the spoken text.
-function cardFaqs(c) { return Array.isArray(c && c.learner_faqs) ? c.learner_faqs.filter(f => f && f.question && f.answer) : []; }
-function faqsAsText(list) { return list.map(f => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n"); }
-function faqsFromText(text) {
-  const out = [];
-  String(text || "").split(/\n\s*\n/).forEach(block => {
-    const m = block.match(/^\s*Q:\s*([\s\S]*?)\n\s*A:\s*([\s\S]+)$/i);
-    if (m && m[1].trim() && m[2].trim()) out.push({ question: m[1].replace(/\s+/g, " ").trim(), answer: m[2].replace(/\s+/g, " ").trim() });
-  });
-  return out.slice(0, 4);
-}
-function faqsMarkdown(c) {
-  const f = cardFaqs(c);
-  return f.length ? `> **If a learner asks (instructor only, not read aloud)**\n>\n` + f.map(x => `> - **${x.question}** ${x.answer}`).join("\n") + "\n\n" : "";
-}
-function faqsPlain(c) {
-  const f = cardFaqs(c);
-  return f.length ? `[IF A LEARNER ASKS - INSTRUCTOR ONLY, NOT READ ALOUD]:\n` + f.map(x => `- ${x.question} ${x.answer}`).join("\n") + "\n\n" : "";
-}
-function faqsCardHtml(c) {
-  const f = cardFaqs(c);
-  if (!f.length) return "";
-  return `<details class="learner-faqs"><summary>If a learner asks <span>instructor only, not read aloud</span></summary><ul>` +
-    f.map(x => `<li><strong>${escapeHtml(x.question)}</strong> ${escapeHtml(x.answer)}</li>`).join("") + `</ul></details>`;
-}
-
 window.openCardEditModal = function (cardId) {
 
   const card = currentLoadedCards.find(c => c.id === cardId);
@@ -6087,7 +6056,6 @@ window.openCardEditModal = function (cardId) {
   document.getElementById("editCardMinutes").value = card.duration_mins || "";
   document.getElementById("editCardMinutes").dataset.was = String(card.duration_mins || "");
   document.getElementById("editCardStageDir").value = card.stage_directions || "";
-  document.getElementById("editCardFaqs").value = faqsAsText(cardFaqs(card));
   document.getElementById("editCardScript").value = card.content_script;
   document.getElementById("editCardCode").value = card.code_snippet || "";
   renderEditCardParts(card);
@@ -6099,9 +6067,6 @@ async function onSaveCardEdit() {
   const cardId = document.getElementById("editCardId").value;
   const title = document.getElementById("editCardTitle").value;
   const stageDir = document.getElementById("editCardStageDir").value;
-  const faqBox = document.getElementById("editCardFaqs");
-  const faqs = faqsFromText(faqBox.value);
-  if (faqBox.value.trim() && !faqs.length) { alert("Write each learner question as two lines, Q: the question, then A: the answer, with a blank line between questions."); return; }
   const scriptText = document.getElementById("editCardScript").value;
   const code = document.getElementById("editCardCode").value;
   const minsBox = document.getElementById("editCardMinutes");
@@ -6120,7 +6085,6 @@ async function onSaveCardEdit() {
       body: JSON.stringify({
         title: title,
         stage_directions: stageDir,
-        learner_faqs: faqs,
         content_script: scriptText,
         code_snippet: code,
         ...(minsChanged ? { duration_mins: mins } : {})

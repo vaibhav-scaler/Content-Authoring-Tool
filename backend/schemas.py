@@ -249,7 +249,6 @@ class ScriptCardOut(BaseModel):
     target_words: int
     pedagogical_phase: str
     stage_directions: Optional[str] = None
-    learner_faqs: List[Dict[str, str]] = []
     content_script: str
     code_snippet: Optional[str] = None
     code_language: Optional[str] = None
@@ -277,7 +276,6 @@ class ScriptCardOut(BaseModel):
     spoken_words: Optional[int] = None         # the words the instructor actually says (code, cues and markers excluded)
     word_budget: Optional[int] = None          # the words this card's minutes can hold
     words_max: Optional[int] = None            # the most it may hold (15% over)
-    pace_wpm: Optional[float] = None           # spoken words per minute this card is measured at (a welcome, agenda or quiz card of a DSA class is measured at the usual pace)
 
     class Config:
         from_attributes = True
@@ -358,7 +356,6 @@ class CardUpdateRequest(BaseModel):
     duration_mins: Optional[float] = None
     pedagogical_phase: Optional[str] = None
     stage_directions: Optional[str] = None
-    learner_faqs: Optional[List[Dict[str, str]]] = None
     content_script: Optional[str] = None
     code_snippet: Optional[str] = None
     code_language: Optional[str] = None

@@ -140,8 +140,6 @@ def _migrate_module_columns():
             conn.execute(text("ALTER TABLE script_cards ADD COLUMN sources_json TEXT"))
         if "code_run_json" not in card_cols:
             conn.execute(text("ALTER TABLE script_cards ADD COLUMN code_run_json TEXT"))
-        if "learner_faqs" not in card_cols:
-            conn.execute(text("ALTER TABLE script_cards ADD COLUMN learner_faqs TEXT"))
         class_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(classes)"))}
         if "junction_number" not in class_cols:
             conn.execute(text("ALTER TABLE classes ADD COLUMN junction_number INTEGER"))
@@ -3214,32 +3212,12 @@ def _welcome_guard(script, db: Session, card_indexes: list) -> list:
         card = db.query(ScriptCard).filter(ScriptCard.script_id == script.id, ScriptCard.card_index == idx).first()
         if card is None or (card.pedagogical_phase or "").lower() != "welcome" or not (card.content_script or "").strip():
             continue
-        if _script_profile(script) == "dsa":
-            from agents import blueprint as _bpw
-            fixed, fixed_cue = _bpw.untime_pauses(card.content_script), _bpw.untime_pauses(getattr(card, "stage_directions", "") or "")          # a length on a pause is taken off in code, in the text and in the cue
-            if fixed != card.content_script or fixed_cue != (getattr(card, "stage_directions", "") or ""):
-                card.content_script = fixed
-                if getattr(card, "stage_directions", None):
-                    card.stage_directions = fixed_cue
-                notes.append(f"Card {idx}: the length was taken off a pause, as a pause is written without one.")
         text = card.content_script
-        found = _chat_problems(script, card, text)
-        if found:
-            if _script_profile(script) == "dsa":
-                # A DSA welcome follows the DSA blueprint (a greeting with a check-in question, an everyday hook, a bridge or a fresh start, one small step at a time, a lead into the agenda).
-                # The rewrite fixes only what was found and keeps all of that; it never cuts the welcome down to a greeting.
-                instruction = ("Fix only these problems in this welcome: " + "; ".join(found) + ". Keep everything else: the greeting with a short check-in question for the chat, the everyday hook, "
-                               "the bridge to the previous class (or the fresh start), the line that the class moves one small step at a time, and the one-line lead into the agenda. Keep it 3 to 5 "
-                               "short paragraphs of 100 to 160 words with a blank line between them, in simple English. Do not shorten it, and add no teaching, no code and no preview of the topics.")
-            else:
-                instruction = ("Rewrite this welcome so it only welcomes the learners back and leads into the agenda: no preview of topics or outcomes, no teaching or definitions, no claims about the "
-                               "module that the agenda or curriculum do not give, paragraphs of at most 4 sentences, simple English, and end by moving on to the agenda card.")
+        if _chat_problems(script, card, text):
+            instruction = ("Rewrite this welcome so it only welcomes the learners back and leads into the agenda: no preview of topics or outcomes, no teaching or definitions, no claims about the "
+                           "module that the agenda or curriculum do not give, paragraphs of at most 4 sentences, simple English, and end by moving on to the agenda card.")
             new, _left = _chat_answer_without_problems(script.id, db, card, text, instruction, before=text)
-            keep_old = False
-            if _script_profile(script) == "dsa" and new.strip():
-                from agents import blueprint as _bp
-                keep_old = len(_bp.welcome_problems(new)) > len(_bp.welcome_problems(text))          # a rewrite that loses more of the blueprint flow than it fixes is dropped
-            if new.strip() and new != text and not keep_old:
+            if new.strip() and new != text:
                 card.content_script = new
                 notes.append(f"Card {idx}: the welcome was rewritten because it previewed the class or taught.")
         words = len(spoken_text(card.content_script).split())
@@ -3258,19 +3236,15 @@ def _plain_english_ask(script_id: int):
 def _style_rules_for(script) -> list:
     """Extra writing rules for a kind of class. A DSA class is taught without naming a language, with a fresh everyday story for each idea, a different welcome each
     class, and an agenda with no times (the SME's review of the DSA scripts)."""
-    if _script_profile(script) != "dsa":                    # one decision: the profile that sets the word budgets also sets these rules
+    from agents.reviewer import class_persona
+    cls = script.class_entity
+    program = cls.module.track.program.name if cls is not None and cls.module is not None and cls.module.track is not None and cls.module.track.program is not None else None
+    persona = class_persona(cls.title if cls is not None else None, program)
+    if not persona or not str(persona.get("persona", "")).startswith("Algorithms"):
         return []
-    from agents import script_settings as _ss
-    lang = _ss.of(script)["language"]
-    if lang and lang not in ("none", "pseudocode"):
-        lang_rule = (f"Write every code_snippet in {dict(_ss.LANGUAGES).get(lang, lang)}, the language the SME chose, with code_language \"{lang}\". Keep it simple and readable, and describe each part of it in plain words. "
-                     "Name the language freely.")
-    else:
-        lang_rule = ("No programming language is chosen, so write every code_snippet as pseudocode in this style, code_language \"pseudocode\": Function name(Array[], L, R){ ... }, for(i -> 0 to N-1){ ... }, "
-                     "sum += Array[j], print(sum); no real-language syntax, and describe the code in plain words. Stage directions say walk through or trace it, not run it (pseudocode cannot run).")
     return [
-        lang_rule,
-        "Use a short everyday analogy (a library, deliveries, a cricket scoreboard, a bank, a cinema) where the card's blueprint asks for one, and say where it stops fitting. Keep names and data the same inside one card. A new idea may bring a new analogy.",
+        "Teach language-agnostically: stage directions never say to run the code (pseudocode cannot run): say walk through or trace it. Write every code_snippet as pseudocode in this style, code_language \"pseudocode\": Function name(Array[], L, R){ ... }, for(i -> 0 to N-1){ ... }, sum += Array[j], print(sum); no real-language syntax, never name a language, and describe the code in plain words.",
+        "Pick one everyday story for this class (a library, deliveries, a cricket scoreboard, a bank, a cinema) and use only it, with the same names, all the way through. It must differ from the previous class's story. Invent fresh data for it.",
         "Never use, compare with or name an idea or formula before the card that teaches it. Teach it first, then use it.",
         "The welcome is different every class: open with something specific to today's topic, such as a surprising number, a short puzzle or a problem from the last class. No stock opening, no recap list, and not the cinema story.",
         "Every card with code says its time and space complexity (a bold \"Time and space.\" lead-in, not a sub-heading), and says whether a faster or leaner way exists or this is already the optimised one. A quiz card gives this after the answer.",
@@ -3279,67 +3253,7 @@ def _style_rules_for(script) -> list:
 
 
 def _untimed_agenda(script) -> bool:
-    return _script_profile(script) == "dsa" or any("no times" in r for r in _style_rules_for(script))       # a DSA agenda is its topics in order, never with minutes (the DSA blueprint)
-
-
-_PACED_AS_USUAL = ("welcome", "agenda", "quiz", "instructor_note", "instructor note")
-
-
-def _faqs_text(written: dict) -> Optional[str]:
-    """The instructor-only "If a learner asks" list the writer returned for a card, as the text kept in the card's column."""
-    from agents.learner_faqs import dump
-    return dump(written.get("learner_faqs"))
-
-
-def _faqs_dump(items) -> Optional[str]:
-    from agents.learner_faqs import dump
-    return dump(items)
-
-
-def _faq_list(text) -> list:
-    from agents.learner_faqs import load
-    return load(text)
-
-
-def _card_profile(card, profile: str) -> str:
-    """The length profile a card is measured with. In a DSA class only the teaching cards are the short, trace-and-draw kind: a welcome, an agenda and a quiz card are spoken at the usual pace."""
-    return "" if (card.pedagogical_phase or "").strip().lower() in _PACED_AS_USUAL else profile
-
-
-def _previous_class_for_welcome(script, db: Session) -> Optional[dict]:
-    """What the DSA welcome may say about the class before it: {"title", "ending", "known"} when a previous class of the module exists, or the SME's own previous-class text
-    ({"title": None, "ending": <text>, "known": True}); None when nothing was given, and the welcome then starts fresh and invents no recap."""
-    prev = _continuity_context(script, db)["previous"]
-    if prev:
-        ending = (prev.get("ending") or "").strip()
-        return {"title": prev.get("title"), "ending": ending, "known": bool(ending or prev.get("has_record"))}
-    from agents.shared_context import _previous_script_text
-    text = _previous_script_text(script.previous_script_context)
-    if text and text.strip():
-        return {"title": None, "ending": text.strip()[:1500], "known": True}
-    return None
-
-
-def _welcome_blueprint_rules(script, db: Session) -> list:
-    """The DSA welcome flow from data/blueprints/dsa.md, with what is known about the previous class, as the style rules of the welcome card. Empty for any other class, and for the
-    first class of a program (that welcome is approved and said word for word)."""
-    if _script_profile(script) != "dsa" or _program_opening(script):
-        return []
-    from agents import blueprint
-    text = blueprint.block("dsa", "welcome")
-    if not text:
-        return []
-    prev = _previous_class_for_welcome(script, db)
-    if prev is None:
-        bridge = "PREVIOUS CLASS FOR THIS WELCOME: none was given. Start fresh on today's topic. Do not say or imply there was an earlier class, and do not invent a recap."
-    elif prev["known"]:
-        bridge = ("PREVIOUS CLASS FOR THIS WELCOME: " + (f'"{prev["title"]}". ' if prev.get("title") else "") +
-                  (f"What it ended with: {prev['ending']}. " if prev.get("ending") else "") +
-                  "Link to this in the bridge, using only what is written here. If today is a completely new topic, bridge through a shared problem-solving habit or bottleneck from that class.")
-    else:
-        bridge = (f'PREVIOUS CLASS FOR THIS WELCOME: "{prev["title"]}", but no summary of it is available. You may name it as the last class, but say nothing about what it covered. '
-                  "Bridge through a general problem-solving habit instead.")
-    return [text, bridge]
+    return any("no times" in r for r in _style_rules_for(script))
 
 
 def _agenda_without_times(script) -> bool:
@@ -3521,15 +3435,7 @@ def _script_profile(script) -> str:
     from agents.shared_context import profile_of
     cls = getattr(script, "class_entity", None)
     mod = getattr(cls, "module", None) if cls is not None else None
-    if profile_of(getattr(script, "custom_class_title", None), getattr(cls, "title", None), getattr(mod, "name", None)):
-        return "dsa"
-    # The persona list (data/class_personas.json) also knows some DSA words the title test does not ("array", "sorting", "complexity"): such a class gets the same profile,
-    # so its word budgets, checks and style rules come from one decision and never split between the two.
-    from agents.reviewer import class_persona
-    track = getattr(mod, "track", None) if mod is not None else None
-    program = getattr(getattr(track, "program", None), "name", None) if track is not None else None
-    persona = class_persona(getattr(script, "custom_class_title", None) or getattr(cls, "title", None), program)
-    return "dsa" if persona and str(persona.get("persona", "")).startswith("Algorithms") else ""
+    return profile_of(getattr(script, "custom_class_title", None), getattr(cls, "title", None), getattr(mod, "name", None))
 
 
 def _effective_title(script) -> str:
@@ -3709,14 +3615,10 @@ def _outline_checks(script, outline_data):
     from agents.rule_checker import check_outline
     from agents.outliner import min_animations_for
     title, agendas, outcomes = _script_scope(script)
-    found = check_outline(outline_data, int(script.duration_minutes), agendas, outcomes, title,
-                          required_topics=_opening_kit_topics(script), min_animations=min_animations_for(_track_name(script)),
-                          beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio,
-                          upcoming=_continuity_context(script, object_session(script))["upcoming"] if object_session(script) is not None else None)
-    if _script_profile(script) == "dsa":                      # the DSA class flow (data/blueprints/dsa.md) names what a DSA class holds: what is missing is said, not invented
-        from agents.outliner import dsa_flow_gaps
-        found = list(found) + [{"level": "minor", "problem": g, "rule": "FLOW"} for g in dsa_flow_gaps(outline_data)]
-    return found
+    return check_outline(outline_data, int(script.duration_minutes), agendas, outcomes, title,
+                         required_topics=_opening_kit_topics(script), min_animations=min_animations_for(_track_name(script)),
+                         beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio,
+                         upcoming=_continuity_context(script, object_session(script))["upcoming"] if object_session(script) is not None else None)
 
 class OutlineBalanceBody(BaseModel):
     undo: bool = False
@@ -4171,7 +4073,7 @@ def add_written_card(script_id: int, payload: ScriptCardAddRequest, _actor: User
         planned = [c for _sid, c in _outline_card_list(outline)]
         for r, plan_card in zip(ordered, planned):
             r.duration_mins = round(float(plan_card.get("duration_sec") or 0) / 60.0, 1)
-            r.target_words = word_budget(r.duration_mins, _script_profile(script), r.pedagogical_phase)[0]
+            r.target_words = word_budget(r.duration_mins, _script_profile(script))[0]
         outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
         script.outline_json = json.dumps(outline)
     db.flush()
@@ -4225,7 +4127,7 @@ def delete_written_card(script_id: int, card_index: int, _actor: User = Depends(
         profile = _script_profile(script)
         for r, pc in zip(rest, planned):
             r.duration_mins = round(float(pc.get("duration_sec") or 0) / 60.0, 1)
-            r.target_words = word_budget(r.duration_mins, profile, r.pedagogical_phase)[0]
+            r.target_words = word_budget(r.duration_mins, profile)[0]
         outline["total_duration_sec"] = sum(int(pc.get("duration_sec") or 0) for pc in planned)
         script.outline_json = json.dumps(outline)
         still = " ".join(str(a) for pc in planned for a in (pc.get("agenda_items") or []))
@@ -4886,8 +4788,8 @@ def generate_section(
     if start_card != end_card and isinstance(outline_raw, dict) and outline_raw.get("sections"):
         from agents.writer import live_llm_available as _live
         if _live():
-            # A range of cards is written as one card after another through the single-card flow, so every card gets its own blueprint block, the second try, the shortening,
-            # the learner questions, the code run and the guards. (The older batch writer below is only the fallback when no live model is set.)
+            # A range of cards is written as one card after another through the single-card flow, so every card gets its own second try, the shortening,
+            # the code run and the guards. (The older batch writer below is only the fallback when no live model is set.)
             planned = _outline_card_list(outline_raw)
             last = min(end_card, len(planned))
             parts = [generate_section(script_id=script_id, start_card=n, end_card=n, section_id=planned[n - 1][0], user_prompt=None, _actor=_actor, db=db)
@@ -4978,12 +4880,6 @@ def generate_section(
             spec, _language_note = _language_aligned_spec(script, spec, planned_visuals)          # the card follows the script's language, not the outline's old wording
             spec = {**spec, "visuals": [{k: v.get(k) for k in ("visual_id", "kind", "title", "prompt")} for v in planned_visuals]}
             style = _style_rules_for(script)
-            if str(spec.get("card_type") or "").lower() == "welcome":
-                _bp_rules = _welcome_blueprint_rules(script, db)
-                if _bp_rules:                                                 # the DSA welcome blueprint replaces the older "different every class" welcome rule
-                    style = [r for r in style if not r.startswith("The welcome is different every class")] + _bp_rules
-                    _prev_w = _previous_class_for_welcome(script, db)
-                    spec["previous_class_title"] = (_prev_w or {}).get("title") if (_prev_w or {}).get("known") else None
             if style:
                 spec["style_rules"] = style
             if _script_profile(script):
@@ -5029,12 +4925,10 @@ def generate_section(
             for written in sec_out.get("cards", []):
                 written["card_id"] = spec.get("card_id")
             sec_out = _second_try_if_broken(sec_out, spec, _write, block_a)      # sources, sub-headings and the opening are checked now, and fixed with one more try
-            if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap", "welcome", "agenda"):
+            if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap"):
                 from agents.writer import shorten_card
                 from agents.shared_context import word_budget as _dsa_budget
-                from agents.shared_context import dsa_words as _dsa_words
-                _most = _dsa_budget(float(spec.get("duration_sec") or 300) / 60.0, "dsa", spec.get("card_type"))[1]
-                _cap = min((_dsa_words(spec.get("card_type")) or (0, 0, 0, 350))[3] or 350, int(_most * 1.25))          # never more than the blueprint's limit, and a short card is held to its own minutes
+                _cap = _dsa_budget(float(spec.get("duration_sec") or 300) / 60.0, "dsa")[1]
                 for written in sec_out.get("cards", []):                      # the model overshoots the limit it is told: a DSA card well over it is shortened once
                     _k = "body_markdown" if written.get("body_markdown") else "content_script"
                     if written.get(_k):
@@ -5120,10 +5014,6 @@ def generate_section(
             dur = round(c.get("duration_sec", 300) / 60.0, 1) if c.get("duration_sec") else c.get("duration_mins", 5.0)
             from agents.rule_checker import strip_duplicate_code
             body = strip_duplicate_code(body, c.get("code_snippet"))         # the code has its own box: not twice
-            from agents.learner_faqs import split_from_body as _split_faqs
-            body, _faqs_in_body = _split_faqs(body)                           # an "If a learner asks" list the writer put in the text is kept apart: never read aloud or counted
-            if _faqs_in_body and not c.get("learner_faqs"):
-                c["learner_faqs"] = _faqs_in_body
             from agents.rule_checker import normalize_quiz_text
             body = normalize_quiz_text(body, c.get("quiz_json"))             # a quiz card points at its quiz; the question and options are not printed twice
 
@@ -5141,7 +5031,6 @@ def generate_section(
                 card_obj.duration_mins = dur
                 card_obj.pedagogical_phase = c.get("card_type", "Concept").title()
                 card_obj.stage_directions = stage_note
-                card_obj.learner_faqs = _faqs_text(c)
                 card_obj.content_script = body
                 card_obj.code_snippet = c.get("code_snippet")
                 card_obj.code_language = c.get("code_language")
@@ -5155,10 +5044,9 @@ def generate_section(
                     card_index=idx,
                     title=c.get("title", f"Card {idx}"),
                     duration_mins=dur,
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur, _script_profile(script), c.get("card_type"))[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur, _script_profile(script))[0],
                     pedagogical_phase=c.get("card_type", "Concept").title(),
                     stage_directions=stage_note,
-                    learner_faqs=_faqs_text(c),
                     content_script=body,
                     code_snippet=c.get("code_snippet"),
                     code_language=c.get("code_language"),
@@ -5203,7 +5091,7 @@ def generate_section(
                     card_index=c.get("card_index"),
                     title=c.get("title"),
                     duration_mins=c.get("duration_mins"),
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0, _script_profile(script), c.get("pedagogical_phase"))[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0, _script_profile(script))[0],
                     pedagogical_phase=c.get("pedagogical_phase", "Concept"),
                     content_script=c.get("content_script"),
                     code_snippet=c.get("code_snippet"),
@@ -6577,7 +6465,7 @@ def _build_script_detail(script_id: int, db: Session):
 
     from agents.timeline import build_timeline
     from agents.rule_checker import spoken_words as _spoken_words
-    from agents.shared_context import word_budget as _word_budget, word_ceiling as _word_ceiling
+    from agents.shared_context import word_budget as _word_budget
     from agents.card_history import counts as _history_counts
     history_counts = _history_counts(db, [c.id for c in script.cards])
     _profile = _script_profile(script)
@@ -6606,7 +6494,6 @@ def _build_script_detail(script_id: int, db: Session):
             target_words=c.target_words,
             pedagogical_phase=c.pedagogical_phase,
             stage_directions=c.stage_directions,
-            learner_faqs=_faq_list(c.learner_faqs),
             content_script=__import__("agents.rule_checker", fromlist=["strip_card_headers"]).strip_card_headers(c.content_script),
             code_snippet=c.code_snippet,
             code_language=c.code_language,
@@ -6636,8 +6523,7 @@ def _build_script_detail(script_id: int, db: Session):
             undo_count=history_counts.get(c.id, {}).get("undo", 0), redo_count=history_counts.get(c.id, {}).get("redo", 0),
             starts_at_sec=clock_by_card[c.card_index]["start_sec"], ends_at_sec=clock_by_card[c.card_index]["end_sec"],
             spoken_words=(_spoken_words(c.content_script) if (c.pedagogical_phase or "").lower() not in ("instructor_note", "instructor note") else None),
-            word_budget=_word_budget(c.duration_mins, _profile, c.pedagogical_phase)[0], words_max=_word_ceiling(c.duration_mins, _profile, c.pedagogical_phase),
-            pace_wpm=__import__("agents.shared_context", fromlist=["x"]).pace_for(_profile, c.pedagogical_phase)
+            word_budget=_word_budget(c.duration_mins, _profile)[0], words_max=_word_budget(c.duration_mins, _profile)[1]
         ))
 
     from agents.time_check import check as _time_check, spoken as _time_spoken
@@ -6645,9 +6531,8 @@ def _build_script_detail(script_id: int, db: Session):
     wpm = float(_DSA["words_per_minute"] if _profile == "dsa" else _LIM["words_per_minute"])
     planned_n = _planned_cards(script)
     spoken_total = sum(c_.spoken_words or 0 for c_ in cards_out)
-    spoken_minutes = sum((c_.spoken_words or 0) / float(c_.pace_wpm or wpm) for c_ in cards_out)        # each card at its own pace: a DSA welcome, agenda and quiz are said at the usual pace
     time_info = {"planned": _time_check(sum(float(c_.duration_mins or 0) for c_ in cards_out), float(script.duration_minutes), "script") if cards_out else None,
-                 "spoken": _time_spoken(spoken_total, wpm, float(script.duration_minutes), len(cards_out), planned_n, minutes=spoken_minutes, slack=0.25 if _profile == "dsa" else 0.0) if cards_out else None}
+                 "spoken": _time_spoken(spoken_total, wpm, float(script.duration_minutes), len(cards_out), planned_n) if cards_out else None}
     if time_info["planned"] and planned_n is not None and len(cards_out) < planned_n:
         time_info["planned"] = None                                  # only some cards are written: the whole class cannot be judged yet
     return ScriptDetailResponse(
@@ -6791,8 +6676,6 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         minutes_done = _apply_card_minutes(db, db.query(Script).filter(Script.id == script_id).first(), card, float(payload.duration_mins), rebalance=False)          # only this card changes; the page says how far the class is now from its length
     if payload.stage_directions is not None:
         card.stage_directions = payload.stage_directions
-    if payload.learner_faqs is not None:
-        card.learner_faqs = _faqs_dump(payload.learner_faqs)
     if payload.content_script is not None:
         from agents.rule_checker import strip_card_headers
         _words_before = len(_spoken_words(card.content_script or ""))
@@ -6807,12 +6690,12 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         _agenda_choice_after_change(db, script_id, card)           # the agenda card's own list: minutes off, items removed or added
     if payload.is_approved is not None:
         card.is_approved = payload.is_approved
-    elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.learner_faqs, payload.code_snippet, payload.code_language)):
+    elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.code_snippet, payload.code_language)):
         card.is_approved = False                          # the words or code changed, so the card's own approval is taken back, as every other change to a card does
     if code_changed and (card.code_snippet or "").strip():
         _run_card_code(card)
 
-    if any(v is not None for v in (payload.title, payload.duration_mins, payload.pedagogical_phase, payload.stage_directions, payload.learner_faqs, payload.content_script, payload.code_snippet, payload.code_language)):
+    if any(v is not None for v in (payload.title, payload.duration_mins, payload.pedagogical_phase, payload.stage_directions, payload.content_script, payload.code_snippet, payload.code_language)):
         _reopen_if_approved(db, script_id, _actor)          # approving a card is not a change to the script; editing it is
     db.commit()
     db.refresh(card)
@@ -7390,7 +7273,7 @@ def _spoken_words(text: str) -> list:
 def _follow_text_with_time(db: Session, script, card, words_before: Optional[int] = None) -> Optional[dict]:
     """A card's minutes follow its words. When the text no longer fits the card's time (much shorter or much longer than that time holds), the card takes the time its words need,
     held inside the range for its type. Small edits change nothing. The other cards are NOT touched: the class may now be over or under its length, and the time check says by how much."""
-    from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget, word_ceiling
+    from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
     kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
     if kind not in set(TEACHING_CARD_TYPES):
         return None
@@ -7398,7 +7281,7 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
     from agents.rule_checker import spoken_text as _spoken_text
     words = len(_spoken_text(card.content_script or "").split())
     cur = float(card.duration_mins or 0)
-    if not words or not cur or min_words(cur, profile, kind) <= words <= word_ceiling(cur, profile, kind):
+    if not words or not cur or min_words(cur, profile) <= words <= word_budget(cur, profile)[1]:
         return None
     if words_before and abs(words - words_before) / words_before < 0.10:       # a small edit never moves the card's time, even when the card already sat outside its range
         return None
@@ -7409,7 +7292,7 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
         return None
     from agents.card_history import note_minutes
     note_minutes(db, card, cur)
-    card.duration_mins, card.target_words = new, word_budget(new, profile, kind)[0]
+    card.duration_mins, card.target_words = new, word_budget(new, profile)[0]
     try:
         outline = json.loads(script.outline_json) if script.outline_json else None
     except ValueError:
@@ -7617,7 +7500,7 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
     """Give a written card the time the SME chose: held inside the range for its type, the other cards take up the difference (teaching and quiz cards first, then the opening
     cards) so the class still adds up to its length, and the outline's planned times follow. Returns what happened: the minutes the card got, whether the request had to be limited,
     and the words that now fit its time."""
-    from agents.shared_context import LIMITS, TEACHING_CARD_TYPES, min_words, word_budget, word_ceiling
+    from agents.shared_context import LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
     profile = _script_profile(script)
     rows = db.query(ScriptCard).filter(ScriptCard.script_id == script.id).order_by(ScriptCard.card_index).all()
     try:                                                              # with a plan, the plan is rebalanced (it has every card, written or not) and the written cards follow it
@@ -7647,8 +7530,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
         words = len(_spoken(card.content_script or "").split())
         k_ = str(card.pedagogical_phase or "").lower().replace(" ", "_")
         lo_, hi_ = (LIMITS["teaching_card_minutes"] if k_ in set(TEACHING_CARD_TYPES) else LIMITS["quiz_card_minutes"] if k_ == "quiz" else LIMITS["note_card_minutes"])
-        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got, profile, card.pedagogical_phase) <= words <= word_ceiling(got, profile, card.pedagogical_phase),
-                "words_wanted": word_budget(got, profile, card.pedagogical_phase)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
+        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
+                "words_wanted": word_budget(got, profile)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
 
     def kind(r):
         k = str(r.pedagogical_phase or "").lower().replace(" ", "_")
@@ -7687,8 +7570,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
     _refresh_agenda_card(db, script)
     from agents.rule_checker import spoken_text
     words = len(spoken_text(card.content_script or "").split())
-    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got, profile, card.pedagogical_phase) <= words <= word_ceiling(got, profile, card.pedagogical_phase),
-            "words_wanted": word_budget(got, profile, card.pedagogical_phase)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
+    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
+            "words_wanted": word_budget(got, profile)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
 
 
 @app.post("/api/scripts/{script_id}/chat-assist")
@@ -7865,11 +7748,8 @@ def _chat_problems(script, card, text: str) -> list:
     probe = {"card_index": card.card_index, "card_type": (card.pedagogical_phase or "").lower().replace(" ", "_"), "pedagogical_phase": card.pedagogical_phase,
              "title": card.title, "duration_mins": card.duration_mins or 5, "content_script": text}
     found = [f for f in rc.check_script_craft([probe]) if f.get("rule") in ("R14", "K5", "R1")]
-    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and not re.search(r"(?i)welcome back", text or "") and _script_profile(script) != "dsa":      # a DSA welcome follows the blueprint (a bridge from the last class or a fresh start), not "welcome back"
+    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and not re.search(r"(?i)welcome back", text or ""):
         found.append({"problem": "The learners are already in the program, but the welcome does not welcome them back."})
-    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and _script_profile(script) == "dsa":
-        from agents import blueprint as _bp
-        found += [{"problem": p} for p in _bp.wording_problems(text)]               # the DSA welcome's wording rules: no length on a pause, an analogy says where it stops
     return [f["problem"] + (f' ("{f["quote"][:80]}")' if f.get("quote") else "") for f in found][:6]
 
 
@@ -8291,9 +8171,6 @@ def export_script_markdown(script_id: int, _actor: User = Depends(script_guard(F
             except Exception:
                 pass
         md_lines.append(f"### Spoken Script:\n{_markdown_with_blocks(c.content_script, visual_md, code_md, quiz_md)}\n")
-        if c.learner_faqs:
-            from agents.learner_faqs import markdown as _faq_md
-            md_lines.append(_faq_md(c.learner_faqs))
 
         md_lines.append("\n---\n")
 
@@ -8325,7 +8202,7 @@ def export_script_html(script_id: int, print: bool = False, _actor: User = Depen
                  ".top-navbar,.nav-actions,.copy-btn,.fs-banner{display:none !important}body{padding-bottom:0}"
                  ".card-section{page-break-inside:auto;box-shadow:none}.visual-wrap,.code-box,.quiz2{page-break-inside:avoid}"
                  ".card-body,.card-body *,.dialogue-p,.card-para,.card-heading,.card-title,.doc-title,.stage-cue-box p{color:#0f172a !important}"
-                 ".faq-box,.faq-box li{color:#0f172a !important;background:#fff !important}.stage-cue-box{background:#fff !important;border:1px solid #bbb !important}.cue-label{color:#444 !important}.stage-cue{color:#444}"
+                 ".stage-cue-box{background:#fff !important;border:1px solid #bbb !important}.cue-label{color:#444 !important}.stage-cue{color:#444}"
                  "pre,pre code{background:#f1f5f9 !important;color:#0f172a !important;white-space:pre-wrap}.code-trace,.quiz-linked .quiz2{display:none !important}.card-link,.setup2-link,.quiz2-label,.breadcrumb{color:#111 !important}.card-link{text-decoration:underline}"
                  ".card-callout,.callout-mistake,.callout-remember,.callout-realworld,.callout-predict{border-left:3px solid #888 !important;background:#fff !important}.callout-label{color:#111 !important}"
                  ".quiz2,.setup2-item,.visual-wrap,.code-box{background:#fff !important}.quiz2:not(.hide-answers) .quiz2-opt.right{background:#fff !important;border-color:#444 !important}"
@@ -8398,9 +8275,6 @@ def share_script_to_hackmd(script_id: int, payload_body: dict = Body(default={})
                 except Exception:
                     pass
             md_lines.append(_markdown_with_blocks(c.content_script, visual_md, code_md, quiz_md) + "\n")
-            if c.learner_faqs:
-                from agents.learner_faqs import markdown as _faq_md
-                md_lines.append(_faq_md(c.learner_faqs))
 
             md_lines.append("\n---\n")
 
@@ -8587,12 +8461,6 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             </div>
             '''
 
-        # The instructor-only "If a learner asks" list: shown beside the card, never part of the spoken text
-        faq_html = ""
-        if getattr(c, "learner_faqs", None):
-            faq_html = ('<div class="faq-box"><span class="cue-label">IF A LEARNER ASKS (instructor only, not read aloud)</span><ul>'
-                        + "".join(f'<li><strong>{esc(f.get("question"))}</strong> {esc(f.get("answer"))}</li>' for f in c.learner_faqs) + '</ul></div>')
-
         # Code snippet, and what happened when it was run
         code_html = ""
         if c.code_snippet:
@@ -8694,7 +8562,6 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             {"" if placed_vis else vis_html}
             {"" if placed_code else code_html}
             {"" if placed_quiz else quiz_html_out}
-            {faq_html}
             {sources_html}
         </article>
         ''')
@@ -8964,15 +8831,6 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             padding: 12px 16px;
             margin-bottom: 18px;
         }}
-        .faq-box {{
-            background: rgba(168, 85, 247, 0.06);
-            border: 1px dashed var(--purple);
-            border-radius: 8px;
-            padding: 12px 16px;
-            margin: 18px 0;
-        }}
-        .faq-box ul {{ margin: 6px 0 0 18px; padding: 0; font-size: 0.9rem; color: #e2e8f0; }}
-        .faq-box li {{ margin: 5px 0; }}
         .cue-label {{
             font-size: 0.72rem;
             font-weight: 700;

@@ -6153,12 +6153,6 @@ body.is-working, body.is-working * { cursor: progress !important; }
 .outline-card-example { margin: 4px 0 2px; font-size: 0.78rem; color: var(--text-muted, #64748b); }
 .ol-examples-note { margin: 0 0 12px; padding: 8px 12px; font-size: 0.85rem; color: var(--text-secondary, #475569); background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; line-height: 1.45; }
 
-/* the instructor-only "If a learner asks" list of a card */
-.learner-faqs { margin: 14px 0 4px; border: 1px dashed var(--border-color, #cbd5e1); border-radius: 8px; padding: 8px 14px; background: rgba(148, 163, 184, 0.06); }
-.learner-faqs summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; color: var(--text-primary, #0f172a); list-style-position: inside; }
-.learner-faqs summary span { font-weight: 400; font-size: 0.75rem; color: var(--text-secondary, #64748b); margin-left: 6px; }
-.learner-faqs ul { margin: 8px 0 4px 18px; padding: 0; font-size: 0.9rem; line-height: 1.55; }
-.learner-faqs li { margin: 5px 0; }
 
 /* the "Share as a file" group inside the Download menu */
 .dl-share-head { margin: 8px 6px 2px; padding-top: 8px; border-top: 1px solid var(--border-subtle, #e2e8f0); font-size: 0.72rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--text-muted, #64748b); }

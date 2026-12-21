@@ -236,7 +236,7 @@ DSA_OUTLINE_ADDENDUM = """\
 DSA CLASS RULES. These replace any rule above that says otherwise.
 - NO running example, analogy or story carried through the cards. Set "running_example" to "". Card titles name the DSA idea (for example "Count factors by checking up to the square root"), never a story about seats, chats or restaurants.
 - A quiz comes AFTER the cards that teach its topic and checks it. This replaces rule 7 (QUIZ FIRST).
-- Each agenda item is taught in one unit: a single concept, problem or walkthrough card, or, when the item is a problem to solve, a short problem unit (the problem statement, the concept, the walkthrough with its dry run and complexity). Within a unit every card teaches a different part: say which part in the card's "teaching_shape_note", and never repeat what another card of the unit teaches. A quiz, the FAQ or the recap may refer back to it.
+- Each agenda item is taught in ONE concept, problem or walkthrough card. Do not list one item on several teaching cards; a quiz, the FAQ or the recap may refer back to it.
 - Plan no instructor-note card and no second welcome card: the opening cards are added by the system.
 - Teach each idea directly: the problem, a worked dry run on small numbers, then the rule.
 """
@@ -268,36 +268,6 @@ Your previous outline failed these checks, which were run by code:
 
 Return a corrected outline. Keep everything that is already good and change only what the checks require.
 """
-
-
-def dsa_outline_addendum() -> str:
-    """The DSA rules for the outline, followed by the class flow of the DSA blueprint (data/blueprints/dsa.md) when it has one: the order of the cards and what the class must hold."""
-    from agents import blueprint
-    flow = blueprint.block("dsa", "flow")
-    if not flow:
-        return DSA_OUTLINE_ADDENDUM
-    planning = blueprint.block("dsa", "outline")
-    return (DSA_OUTLINE_ADDENDUM + "\nCLASS FLOW. This is the SME's own blueprint for the shape of a DSA class. Follow it for the order of the cards and for what the class must hold "
-            "(welcome, agenda, problem units, quizzes, diagrams, code, a FAQ of common doubts and a recap); where it differs from a rule above, it wins.\n" + flow + "\n"
-            + (("\nOUTLINE PLANNING (the SME's rules for planning the outline; follow them where they fit the outline format above):\n" + planning + "\n") if planning else ""))
-
-
-# What the class flow asks every DSA class to hold, checked on the finished outline (the cards that are missing are named for the SME, never invented).
-_FLOW_NEEDS = (("welcome", "a welcome card"), ("agenda", "an agenda card"), ("quiz", "a quiz"), ("faq", "a FAQ / Common Doubts card"), ("recap", "a recap card"))
-
-
-def dsa_flow_gaps(outline: Dict[str, Any]) -> List[str]:
-    """What the DSA class flow expects that the outline does not have: a welcome, an agenda, a quiz, a diagram, a FAQ or a recap, and code when the SME asked for some.
-    Empty when the blueprint has no class flow or the outline holds everything."""
-    from agents import blueprint
-    if not blueprint.block("dsa", "flow") or not isinstance(outline, dict) or not outline.get("sections"):
-        return []
-    cards = _cards_in_order(outline)
-    kinds = {str(c.get("card_type") or "").lower() for c in cards}
-    gaps = [f"The DSA class flow expects {label}; none is planned." for kind, label in _FLOW_NEEDS if kind not in kinds]
-    if not outline.get("visual_cards") and not any(c.get("visuals_planned") for c in cards):
-        gaps.append("The DSA class flow expects a diagram for a key structure or trace; none is planned.")
-    return gaps
 
 
 def generate_outline(
@@ -398,7 +368,7 @@ def generate_outline(
                             "(a step-by-step change over time that a learner watches), for example a query running or a request travelling.")
 
         if profile == "dsa":
-            task_prompt += "\n\n" + dsa_outline_addendum()
+            task_prompt += "\n\n" + DSA_OUTLINE_ADDENDUM
 
         # Append ReThink or Edit addendum if applicable
         if rethink_feedback or rethink:
@@ -820,7 +790,6 @@ _ORIENT_WORDS = re.compile(r"\b(welcome|agenda|career|careers|expectation|expect
 _LOGISTICS_WORDS = re.compile(r"\b(psp|attendance|contests?|faqs?|dashboard|chat norms|session flow|assignments?\b.*\bnotes|how this program works)\b", re.I)
 
 
-_UNITS = [False]                  # set while a DSA class is shaped: an agenda item may be taught by a problem unit of several cards, so each card keeps the item
 _QUIZ_AFTER = [False]             # set while a DSA class is shaped: a quiz checks what was just taught (it comes after its topic) instead of asking first
 _LOGISTICS_OFF = [False]          # set while a class that is itself about contests or program topics is shaped: its cards are the class, not logistics around it
 
@@ -1032,7 +1001,7 @@ def one_card_per_agenda_item(outline: Dict[str, Any], agendas: Optional[List[str
     left; a card that would be left with nothing keeps it. Quizzes, the FAQ and the recap may still name it. No model call. Safe to run twice."""
     from agents.rule_checker import words
     real = [str(a).strip() for a in (agendas or []) if str(a).strip()]
-    if not real or not isinstance(outline, dict) or not outline.get("sections") or _UNITS[0]:      # a DSA problem unit: each of its cards keeps the item it belongs to
+    if not real or not isinstance(outline, dict) or not outline.get("sections"):
         return outline
     teaching = [c for c in _cards_in_order(outline) if c.get("card_type") in ("concept", "problem", "walkthrough")]
     moved = 0
@@ -1659,20 +1628,6 @@ def quiz_placement(after: bool):
         _QUIZ_AFTER[0] = was
 
 
-def _dsa_welcome_note(outline: Dict[str, Any]) -> None:
-    """A DSA class's welcome card follows the DSA blueprint (data/blueprints/dsa.md), so its plan note says so instead of the general welcome note. The first class of a program keeps
-    its approved welcome and never comes here."""
-    from agents import blueprint
-    if not blueprint.block("dsa", "welcome"):
-        return
-    welcome = next((c for c in _cards_in_order(outline) if c.get("card_type") == "welcome"), None)
-    if welcome is None:
-        return
-    welcome["teaching_shape_note"] = ("The DSA welcome, in the order the DSA welcome blueprint gives (it is in the style rules): a warm greeting with a short check-in question, an everyday hook in plain words, "
-                                      "a bridge to the previous class (or a fresh start when none is given), one line saying the class moves one small step at a time, and a clean one-line lead into the agenda. "
-                                      "Short spoken paragraphs; no code, no formulas, no jargon, no preview of the topics (the agenda card does that). The instructor does not introduce themself in this class.")
-
-
 def shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_minutes: int, *, program_opening: bool, drop_note: bool, first_of_module: bool,
                   previous_module: Optional[str], earlier_class: Optional[str], beginner_pct: Optional[int], code_ratio: Optional[int],
                   kit_topics: Optional[List[str]], min_animations: int, class_title: Optional[str] = None, outcomes: Optional[str] = None, profile: str = "",
@@ -1680,8 +1635,7 @@ def shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_
     """See _shape_outline. A class that is itself about contests is shaped without the program-logistics rules. A DSA class (`profile` "dsa") has no running story,
     and its quizzes come after the topic they check. The SME's own choices win: `quiz_after` says where every quiz goes (after the concept it checks, or before it) and
     `running_example` is the one example they named."""
-    was, was_quiz, was_units = _LOGISTICS_OFF[0], _QUIZ_AFTER[0], _UNITS[0]
-    _UNITS[0] = profile == "dsa"
+    was, was_quiz = _LOGISTICS_OFF[0], _QUIZ_AFTER[0]
     _LOGISTICS_OFF[0] = class_is_about_logistics(class_title)
     _QUIZ_AFTER[0] = (profile == "dsa") if quiz_after is None else bool(quiz_after)
     if profile == "dsa" and isinstance(outline, dict):
@@ -1695,11 +1649,9 @@ def shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_
         if isinstance(shaped, dict) and profile != "dsa":                        # several examples: each teaching part of the class gets one (see agents/example_plan.py)
             from agents import example_plan as _ep
             _ep.assign(shaped, _ep.example_list(running_example), _QUIZ_AFTER[0])
-        if isinstance(shaped, dict) and profile == "dsa" and not program_opening:
-            _dsa_welcome_note(shaped)
         return map_outcomes(shaped, outcomes)
     finally:
-        _LOGISTICS_OFF[0], _QUIZ_AFTER[0], _UNITS[0] = was, was_quiz, was_units
+        _LOGISTICS_OFF[0], _QUIZ_AFTER[0] = was, was_quiz
 
 
 def _shape_outline(outline: Dict[str, Any], agendas: Optional[List[str]], target_minutes: int, *, program_opening: bool, drop_note: bool, first_of_module: bool,

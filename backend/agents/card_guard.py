@@ -22,21 +22,13 @@ def checkable(written: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
 def problems(written: Dict[str, Any], spec: Dict[str, Any]) -> List[Tuple[str, str]]:
     """(rule, what to fix) for each fixable problem in this card. Empty for a card that needs nothing."""
     card = checkable(written, spec)
-    if str(spec.get("card_type") or "").lower() == "welcome" and spec.get("profile") == "dsa" and not spec.get("instructor_intro"):
-        from agents import blueprint          # the DSA welcome follows data/blueprints/dsa.md: the flow is checked, and the writer is asked once more when it is not followed
-        if blueprint.block("dsa", "welcome"):
-            return [("W1", p) for p in blueprint.welcome_problems(card["content_script"], spec.get("previous_class_title"), written.get("instructor_note") or written.get("stage_directions"))]
     if str(spec.get("card_type") or "").lower() not in ("concept", "walkthrough", "problem"):
         return []
-    intro: List[Tuple[str, str]] = []
-    if spec.get("profile") == "dsa":
-        from agents import blueprint          # rule 5 of the DSA general block: a variable is explained before a question is asked about it
-        intro = [("T5", m) for m in blueprint.intro_problems(card["content_script"])]
     try:
         found = check_script([card], max(1, int(card["duration_mins"])), planned_cards=999, class_title=spec.get("class_title") or "")      # planned_cards: the whole-script checks wait for the other cards
     except Exception:
-        return intro
-    out = list(intro)
+        return []
+    out = []
     for f in found:
         if f.get("rule") in FIXABLE and f.get("card_id") in (card["card_id"], 1, "c"):
             out.append((f["rule"], f"{f.get('problem')} {f.get('suggested_fix') or ''}".strip()))

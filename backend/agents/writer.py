@@ -87,7 +87,7 @@ its card_type.
 - If the card before already ended by leading into this one ("now let's predict the cost"), do not say that again: start with this card's own first words.
 - Quiz cards cite no source. The quiz's reasons are one short sentence each, in simple English, with no jargon you have not taught.
 - A quiz card only asks: no headings or Key, Remember or Mistake callouts and no explanation before the question (a topic that needs explaining first is a concept card, then the quiz). The spoken
-  answer comes after the pause: "The answer is X", one reason and a lead into the next card, about 70 words; the widget holds the full explanation.
+  answer comes after the pause: "The answer is X", one reason and a lead into the next card, about 45 words; the widget holds the full explanation.
 - Do not repeat an example: give each idea a fresh case. Never run the same search with the same output in two cards or ask the same quiz question twice.
 - A quiz card with has_code true shows a short code_snippet (4 to 10 lines) at [[CODE]] before [[QUIZ]] and asks what it prints or costs; the right option equals the real output.
 - Say what the example is in plain words the first time it appears, for example "a simple seat-booking app, like BookMyShow, for a small cinema hall with 6 seats". After that say "our cinema hall"
@@ -137,7 +137,6 @@ OUTPUT (JSON only, no text outside it)
     "card_id": string, "card_type": string, "title": string, "description": string, "duration_sec": number,
     "body_markdown": string, "instructor_note": string, "code_snippet": string or null, "code_language": string or null,
     "code_expected_error": string or null,
-    "learner_faqs": [{{"question": string, "answer": string}}] (a DSA class only; otherwise []),
     "sources": [{{"claim": string, "source": string, "search_terms": string, "url": string}}],
     "quiz_json": {{"question": string, "options": [string], "correct_option_index": int, "explanation": string,
                    "distractor_explanations": {{"A": string}}}} or null
@@ -301,8 +300,6 @@ def build_card_prompts(
     """The (system, task) prompts for writing one card."""
     from agents.shared_context import BLOCK_B_GOOD_SCRIPT_RULES, min_words, word_budget
     profile = str(card_spec.get("profile") or "")
-    ctype = str(card_spec.get("card_type") or "").strip().lower()
-    dsa_welcome = profile == "dsa" and str(card_spec.get("card_type") or "").lower() == "welcome" and not card_spec.get("instructor_intro")
     system_prompt = WRITER_SYSTEM.format(block_a=block_a_context, block_b=BLOCK_B_GOOD_SCRIPT_RULES)
     task_prompt = WRITER_CARD_TASK.format(
         outline_overview=json.dumps(outline_overview, separators=(",", ":")),
@@ -314,69 +311,43 @@ def build_card_prompts(
         term_register=json.dumps(term_register, separators=(",", ":")) if term_register else "[]",
         continuity=continuity_text(flow),
         duration_sec=int(card_spec.get("duration_sec") or 300),
-        target_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile, ctype)[0], max_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile, ctype)[1],
-        min_words=min_words((card_spec.get("duration_sec") or 300) / 60.0, profile, ctype),
-        profile_note=(DSA_WELCOME_NOTE if dsa_welcome else dsa_style_note(word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile, ctype), ctype,
-                                                                           str(card_spec.get("visual_type") or "none").lower() not in ("none", "")) if profile == "dsa" else ""),
+        target_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)[0], max_words=word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)[1],
+        min_words=min_words((card_spec.get("duration_sec") or 300) / 60.0, profile),
+        profile_note=dsa_style_note(word_budget((card_spec.get("duration_sec") or 300) / 60.0, profile)) if profile == "dsa" else "",
         reference_excerpts=(f"REFERENCE EXCERPTS (from the approved documentation, fetched just now; your facts must agree with them):\n{reference_excerpts}"
                             if reference_excerpts else ""),
     )
     return system_prompt, task_prompt
 
 
-DSA_WELCOME_NOTE = """
-DSA WELCOME CARD. This card follows the DSA welcome flow in the style rules, in that order. It is spoken, so it is not held to the short-card limit of a DSA teaching card: use the word range of the
-LENGTH rule below, and fill it with the five steps (a longer greeting and hook, a fuller bridge), never with teaching, a definition or a preview of the topics. Write 3 to 5 short paragraphs with a blank line between them. Keep every sentence short and in everyday words. No code, no formulas, no technical terms, no list, and do not
-preview the topics (the agenda card does that).
-"""
-
-
-def dsa_style_note(budget: tuple, card_type: str = "", has_visual: bool = False) -> str:
-    """The block added to the writer's task for a DSA class (arrays, complexity, recursion...). The size and the voice come from the DSA blueprint (data/blueprints/dsa.md), which the SME
-    edits: its general block, the block of this card type and, for a card with a visual, the visual block. It replaces the usual length rule."""
-    from agents import blueprint
+def dsa_style_note(budget: tuple) -> str:
+    """The block added to the writer's task for a DSA class (arrays, complexity, recursion...). It follows the reference DSA scripts: short cards, a worked dry run,
+    a question to the class, and an example only where the idea needs one. It replaces the usual length and example rules, which would pad the card."""
     target, most = budget
-    note = f"""
-DSA CLASS STYLE. This replaces the LENGTH rule above and every rule that asks for an example or extra teaching only to fill the time.
-- Size: write about {target} spoken words and never more than {most}. A table, a code block and the instructor-only "If a learner asks" list are not counted (this replaces the LENGTH rule's line that code counts). If the card runs long, drop side commentary, never
-  the sentence that explains a table, a code block or an example. Never end a sentence or the card mid-thought, and never shorten a card by clipping it.
-- Every table, trace, example and code block you show is explained in plain words: say what it holds, then one line of what to notice. Never leave one unexplained.
-- Simple English: short sentences, everyday words, one idea per sentence, each new term defined once in plain words.
+    return f"""
+DSA CLASS STYLE. This replaces the LENGTH rule and every rule that asks for an example, a running example or extra teaching to fill the time.
+- Short card: write about {target} spoken words and never more than {most}. The minutes of a DSA card are spent tracing, drawing and asking the class, not talking. Do not pad to fill them.
+- Teach it directly: the problem or the definition, then a dry run on small numbers, then the rule in one sentence. Short sentences, no long build-up. Show the working in a trace table or a code block, not in sentences about it (a table or code block is not counted in the words). One idea and one worked example for the card; leave the rest out.
+- Give an example only when the idea cannot be understood without it. Never add one to fill space. One real-world hook is allowed on the first teaching card only; after that use the problem's own numbers and code, not the running story.
+- Ask the class instead of explaining everything: pose the question ("What do you get for N = 12?"), pause, then answer in one line.
+- Pseudocode first. Keep code short and show the output only when the card needs it.
+- Simple English: short sentences (about 15 words, none over 25), everyday words, one idea per sentence, no idioms. Explain in the fewest words that stay clear.
+- A quiz lead-in is one or two sentences and never gives the answer.
 """
-    parts = [blueprint.block("dsa", "general")]
-    kind = str(card_type or "").strip().lower()
-    if kind and kind != "welcome":
-        parts.append(blueprint.block("dsa", kind))
-    if kind in ("concept", "walkthrough", "faq", "problem", "recap", "quiz"):
-        parts.append(blueprint.block("dsa", "correctness"))
-    if has_visual:
-        parts.append(blueprint.block("dsa", "visual"))
-    if kind in ("concept", "walkthrough", "faq", "problem", "recap"):
-        note += ("- learner_faqs: also return 2 to 4 questions a learner is likely to ask about this card, each with a 1 to 2 line answer, in the learner_faqs field. The field is stored on its own, shown only to the instructor, "
-                 "and never counted in the spoken words or the read time: never put the questions in body_markdown (it is read aloud), and do not repeat what the card already says. Cover the doubts the card could leave behind, such as why a step is needed, a term the learner may mix up, "
-                 "or what happens in an edge case.\n")
-    else:
-        note += "- learner_faqs: return [] for this card.\n"
-    text = "\n\n".join(p for p in parts if p)
-    if text:
-        note += "\nDSA BLUEPRINT FOR THIS CARD (the SME's own instructions; follow them, and where they set a word range use that one):\n" + text + "\n"
-    return note
 
 
 def shorten_card(text: str, max_words: int, script_id: Optional[int] = None) -> str:
-    """A DSA card over its hard word limit (the blueprint's "never more than") is trimmed once. Only side commentary goes: every sentence that explains a table, a code block or an
-    example stays, and so does the "what to notice" line. The trimmed text is used only when it kept every marker, code block and heading, still ends on a full sentence and is really
-    shorter; otherwise the original stays, because a long card is better than a clipped one. A failed call leaves the card as it was."""
+    """A DSA card the writer made well over its word limit is shortened once, so the SME does not get long explanations. The model overshoots the number it is told, so this is done
+    after the writing: code blocks, tables, [[markers]] and the structure stay; repeated explanation goes. The shortened text is used only when it kept every marker and code block and
+    is really shorter; otherwise the original stays. A failed call leaves the card as it was."""
     from agents.rule_checker import spoken_words
     before = spoken_words(text)
-    if not text or before <= max_words:
+    if not text or before <= max_words * 1.15:
         return text
     prompt = (f"Shorten this lecture card to at most {max_words} spoken words. It now has {before}.\n"
               "Rules:\n"
               "- Keep every [[marker]], every code block and every table exactly as they are. Keep the headings, the callouts and the pause cues.\n"
-              "- Keep every fact and every number. Keep every sentence that explains a table, a code block or an example, and every 'what to notice' line.\n"
-              "- Cut only side commentary: repeated points, long build-up, a second analogy, and extra asides that the learner does not need to follow the idea.\n"
-              "- Every sentence you keep must be complete. Never stop in the middle of a thought.\n"
+              "- Keep every fact and every number. Cut repeated explanation, long build-up, and sentences that only describe what a table or code block already shows.\n"
               "- Simple English: short sentences (about 15 words), everyday words, one idea per sentence. No em dashes.\n"
               "- Return ONLY the shortened card text, with no title and no wrapper.\n\n"
               f"CARD:\n{text}")
@@ -388,9 +359,7 @@ def shorten_card(text: str, max_words: int, script_id: Optional[int] = None) -> 
         return text
     out = re.sub(r"^```(?:markdown)?\n|\n```$", "", (out or "").strip()).strip()
     markers = lambda t: sorted(re.findall(r"\[\[[^\]]*\]\]", t))
-    heads = lambda t: re.findall(r"(?m)^#{1,4} .*$", t)
-    if (not out or markers(out) != markers(text) or out.count("```") != text.count("```") or heads(out) != heads(text) or spoken_words(out) >= before
-            or not re.search(r"[.!?\]\)\"'`|*_]\s*$", out)):
+    if not out or markers(out) != markers(text) or out.count("```") != text.count("```") or spoken_words(out) >= before:
         return text
     return out
 
@@ -400,7 +369,7 @@ def card_max_tokens(card_spec: Dict[str, Any]) -> int:
     card (about 45 seconds of writing) then had to be written again with a bigger limit. Sized from the card's own minutes and what it carries."""
     from agents.shared_context import word_budget
     minutes = float(card_spec.get("duration_sec") or 300) / 60.0
-    spoken = word_budget(minutes, str(card_spec.get("profile") or ""), str(card_spec.get("card_type") or ""))[1] * 1.5                     # tokens for the most words the card may hold
+    spoken = word_budget(minutes, str(card_spec.get("profile") or ""))[1] * 1.5                     # tokens for the most words the card may hold
     code = 900 if card_spec.get("has_code") else 0
     quiz = 700 if str(card_spec.get("card_type") or "").lower() == "quiz" else 0
     return int(min(6000, max(1500, spoken + code + quiz + 700)))      # 700: the JSON around it, the sources and the notes

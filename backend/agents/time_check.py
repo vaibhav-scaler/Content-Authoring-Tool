@@ -20,14 +20,11 @@ def check(minutes: float, target: float, what: str = "outline") -> Dict[str, Any
                         f"Take about {abs(gap):g} min off another card (use its Chat, for example \"make it 4 minutes\", or Edit its minutes) or delete a card, so the class ends on time.")}
 
 
-def spoken(words: int, words_per_minute: float, target: float, written: int, planned: Optional[int], minutes: Optional[float] = None, slack: float = 0.0) -> Optional[Dict[str, Any]]:
-    """How long the written words take to say, against the class length. None until every planned card is written, because a part of a script says nothing about the whole.
-    `minutes` is the time already worked out card by card at each card's own pace (a DSA class says its cards at two paces); without it the words are divided by one pace."""
+def spoken(words: int, words_per_minute: float, target: float, written: int, planned: Optional[int]) -> Optional[Dict[str, Any]]:
+    """How long the written words take to say, against the class length. None until every planned card is written, because a part of a script says nothing about the whole."""
     if not words_per_minute or (planned is not None and written < planned):
         return None
-    out = check(minutes if minutes is not None else words / float(words_per_minute), target, "words of your cards")
-    if out["status"] == "under" and out["gap"] <= slack * float(target):          # a DSA class spends part of its time tracing, drawing and asking, so words that fill most of it are enough
-        out = {**out, "status": "ok"}
+    out = check(words / float(words_per_minute), target, "words of your cards")
     if out["status"] == "under":
         out["message"] = (f"The words in your cards take about {out['minutes']:g} min to say, {out['gap']:g} min under your {out['target']:g}-minute class. "
                           f"Make a card longer (ask its Chat to add an example or a step) so the class fills its time.")

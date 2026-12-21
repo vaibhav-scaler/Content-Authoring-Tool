@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from agents.shared_context import (CALLOUTS, LIMITS, TEACHING_CARD_TYPES, cards_for_duration, has_opening_welcome, is_break_card, is_break_text, min_words, word_budget, word_ceiling)
+from agents.shared_context import (CALLOUTS, LIMITS, TEACHING_CARD_TYPES, cards_for_duration, has_opening_welcome, is_break_card, is_break_text, min_words, word_budget)
 
 EM_DASH = "—"
 _STOP = {"the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "with", "how", "what", "why", "is", "are", "it",
@@ -335,14 +335,13 @@ def check_script(
         # ---- S8 the spoken words fit the card's time (a note card is a cue, not a speech)
         if kind not in ("instructor_note", "announcement", "custom") and dur > 0:
             words_in_card = spoken_words(body)
-            target, most = word_budget(dur, profile, kind)
-            most = word_ceiling(dur, profile, kind)                     # a DSA card is too long past the blueprint's own limit, not past the figure the writer is aimed at
+            target, most = word_budget(dur, profile)
             if words_in_card > most and not (profile == "dsa" and kind == "quiz"):          # a quiz lead-in carries its pause and its answer, so its length is not a problem
                 out.append(_finding(cid, "S8", "major", f"The card has {words_in_card} spoken words; a {dur:g} minute card holds about {target} (at most {most}).",
                                     f"Cut it to about {target} words by removing repeats, recaps and extra examples. Keep every agenda item and outcome the card serves, "
                                     f"and keep the quiz, code and callouts that teach them."))
-            elif words_in_card < min_words(dur, profile, kind) and kind in TEACHING_CARD_TYPES:
-                least = min_words(dur, profile, kind)
+            elif words_in_card < min_words(dur, profile) and kind in TEACHING_CARD_TYPES:
+                least = min_words(dur, profile)
                 out.append(_finding(cid, "S8", "major" if words_in_card < target * 0.6 else "minor",
                                     f"The card has only {words_in_card} spoken words for {dur:g} minutes (about {target} fit, at least {least}), so part of its time would be empty.",
                                     (f"Add about {max(5, target - words_in_card)} words only if an agenda item or outcome the card serves is not yet explained: a short dry run or one question to the class. "
@@ -502,7 +501,7 @@ def check_script(
                 if str(item).strip().lower() in real_agenda and not covered(real_agenda[str(item).strip().lower()], own, threshold=0.34):
                     out.append(_finding(c.get("card_index"), "S5", "minor", f'This card is planned to teach "{real_agenda[str(item).strip().lower()][:80]}" but its text never gets to it.',
                                         "Teach that agenda item in this card, with an example, or move it to a card that does."))
-    out.extend(check_script_craft(cards, None if (language_agnostic or profile == "dsa") else running_example, profile))
+    out.extend(check_script_craft(cards, None if (language_agnostic or profile == "dsa") else running_example))
     out.extend(check_cited_lines(cards))
     out.extend(check_company_as_place(cards))
     out.extend(check_repetition(cards))
@@ -613,7 +612,7 @@ def check_repetition(cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             m = re.search(r"\bThe answer is\b.*", spoken, re.S)
             if m and len(m.group(0).split()) > 70:
                 out.append(_finding(c.get("card_index"), "Q6", "minor", f"The spoken answer is {len(m.group(0).split())} words; the quiz widget already explains it.",
-                                    "Keep it to the answer, one reason and a lead into the next card (about 70 words).", m.group(0)[:100]))
+                                    "Keep it to the answer, one reason and a lead into the next card (about 45 words).", m.group(0)[:100]))
     return out
 
 
@@ -726,7 +725,7 @@ def check_company_as_place(cards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
-def check_script_craft(cards: List[Dict[str, Any]], running_example: Optional[str] = None, profile: str = "") -> List[Dict[str, Any]]:
+def check_script_craft(cards: List[Dict[str, Any]], running_example: Optional[str] = None) -> List[Dict[str, Any]]:
     """The craft rules of the PRD that code can judge. Most are 'minor': they guide the author without blocking the script."""
     out: List[Dict[str, Any]] = []
     teaching = [c for c in cards if _kind(c) in ("concept", "problem", "walkthrough")]
@@ -784,10 +783,8 @@ def check_script_craft(cards: List[Dict[str, Any]], running_example: Optional[st
         cue = re.sub(r"\[\[[^\]]*\]\]", " ", (c.get("stage_directions") or ""))
         note_body = re.sub(r"\[\[[^\]]*\]\]", " ", body) if kind == "instructor_note" else ""
         for label, text in (("stage cue", cue), ("note", note_body)):
-            # a DSA stage cue says what to show or draw, what to ask and, for a teaching card, the expected answer and the common mistakes: the blueprint allows 2 to 4 sentences
-            most_sentences = (3 if kind in ("welcome", "agenda") else 4) if (profile == "dsa" and label == "stage cue") else 2
-            if len(_sentences(text)) > most_sentences:
-                out.append(_finding(cid, "R10", "minor", f"The instructor {label} has {len(_sentences(text))} sentences; keep it to {'1 to ' + str(most_sentences) if most_sentences > 2 else '1 or 2'}.",
+            if len(_sentences(text)) > 2:
+                out.append(_finding(cid, "R10", "minor", f"The instructor {label} has {len(_sentences(text))} sentences; keep it to 1 or 2.",
                                     "Cut it to the delivery hints only." if label == "stage cue" else
                                     "If this card is meant to be said aloud and teach something, its type is wrong: change it to Concept and keep the text. If it really is a note, cut it to the delivery hints only."))
                 break

@@ -184,7 +184,6 @@ class ScriptCard(Base):
     target_words = Column(Integer, default=450)
     pedagogical_phase = Column(String(50), default="Concept")
     stage_directions = Column(Text, nullable=True)
-    learner_faqs = Column(Text, nullable=True)      # JSON [{question, answer}]: instructor-only "If a learner asks" (agents/learner_faqs.py)
     content_script = Column(Text, nullable=False)
     code_snippet = Column(Text, nullable=True)
     code_language = Column(String(50), nullable=True)
