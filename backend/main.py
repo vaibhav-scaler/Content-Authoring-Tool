@@ -1,5 +1,6 @@
 import os
 import json
+import requests
 import re
 import uuid
 import datetime
@@ -267,6 +268,22 @@ def _app_version() -> str:
         except Exception:
             sha = ""
     return sha[:7]
+
+@app.get("/api/public-link-status")
+def public_link_status(url: str = Query(..., max_length=600)):
+    """Is a published page really online yet? GitHub Pages takes a minute or two after the file is uploaded. Only addresses of our own published pages are checked."""
+    from agents import visual_publisher
+    cfg = visual_publisher.config()
+    if not cfg:
+        return {"ready": True}                      # nothing is published from here, so there is nothing to wait for
+    if not url.startswith(cfg["base"] + "/") or ".." in url or any(ch in url for ch in " \r\n"):
+        raise HTTPException(status_code=400, detail="That is not one of our published pages.")
+    try:
+        r = requests.head(url, timeout=6, allow_redirects=True)
+        return {"ready": r.status_code == 200}
+    except requests.RequestException:
+        return {"ready": False}
+
 
 @app.get("/api/health")
 def health_check():

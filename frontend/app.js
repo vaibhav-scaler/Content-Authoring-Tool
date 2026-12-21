@@ -5349,10 +5349,40 @@ function publicLinkShort(u) {                      // host, then only the file n
 function publicLinkHtml(url, label) {
   const u = safeUrl(url || "");
   if (!url || !u) return "";
-  const e = escapeHtml(u);
-  return `<div class="public-link-row"><span class="pl-label">${escapeHtml(label || "Public link")}</span>` +
-    `<a class="pl-url" href="${e}" target="_blank" rel="noopener noreferrer" title="${e}">${escapeHtml(publicLinkShort(u))}</a>` +
-    `<button type="button" class="pl-copy" onclick="navigator.clipboard.writeText('${e}').then(() => { this.textContent = 'Copied'; setTimeout(() => { this.textContent = 'Copy link'; }, 1500); })">Copy link</button></div>`;
+  const state = _plReady.has(u) ? "plain" : "pending";
+  if (state === "pending") { if (!_plSeen[u]) _plSeen[u] = Date.now(); _plSchedule(500); }
+  return `<div class="public-link-row" data-pl-url="${escapeHtml(u)}" data-pl-label="${escapeHtml(label || "Public link")}" data-pl-state="${state}">${_plInner(u, label, state)}</div>`;
+}
+function _plSchedule(ms) {
+  if (_plTimer) return;
+  _plTimer = setTimeout(() => { _plTimer = null; _plTick(); }, ms);
+}
+async function _plTick() {
+  const rows = Array.from(document.querySelectorAll('.public-link-row[data-pl-state="pending"]'));
+  if (!rows.length) return;
+  let waiting = false;
+  for (const row of rows) {
+    const u = row.getAttribute("data-pl-url"), label = row.getAttribute("data-pl-label");
+    let ready = _plReady.has(u);
+    if (!ready) {
+      try {
+        const r = await fetch(`${API_BASE}/public-link-status?url=${encodeURIComponent(u)}`);
+        ready = r.ok && !!(await r.json()).ready;
+      } catch (_e) { ready = false; }
+    }
+    if (ready) {
+      _plReady.add(u);
+      try { sessionStorage.setItem("plReady", JSON.stringify(Array.from(_plReady).slice(-300))); } catch (_e) { /* storage full or off */ }
+      row.setAttribute("data-pl-state", "ready");
+      row.innerHTML = _plInner(u, label, "ready");
+    } else if (Date.now() - (_plSeen[u] || Date.now()) > 180000) {
+      row.setAttribute("data-pl-state", "late");
+      row.innerHTML = _plInner(u, label, "late");
+    } else {
+      waiting = true;
+    }
+  }
+  if (waiting) _plSchedule(10000);
 }
 // The note with its web address as a real link: <a> in the Word/HTML downloads, [text](url) in Markdown cells. Plain text (.txt) keeps the bare address.
 function dlLinkHtml(text) {
@@ -5382,6 +5412,23 @@ function dlVisualNote(c) {
 async function dlDiagramPictures() {
   const out = {};
   const cards = (currentLoadedCards || []).filter(c => c.visual_type === "mermaid" && c.visual_content);
+// A published page is not online the moment it is uploaded: GitHub Pages needs a minute or two. Until the page really loads the link shows "Publishing" and cannot be opened or copied,
+// then it turns into the normal link. After 3 minutes it shows the link anyway with a hint. The check is made by our server (the browser cannot read another site's answer).
+const _plReady = new Set((() => { try { return JSON.parse(sessionStorage.getItem("plReady") || "[]"); } catch (_e) { return []; } })());
+const _plSeen = {};
+let _plTimer = null;
+function _plInner(u, label, state) {
+  const e = escapeHtml(u);
+  const lab = `<span class="pl-label">${escapeHtml(label || "Public link")}</span>`;
+  if (state === "pending") {
+    return lab + `<span class="pl-wait"><span class="pl-spin"></span>Publishing, ready in about a minute</span>` +
+      `<span class="pl-url pl-off" title="${e}">${escapeHtml(publicLinkShort(u))}</span><button type="button" class="pl-copy" disabled>Copy link</button>`;
+  }
+  const note = state === "late" ? `<span class="pl-hint">If you see File not found, wait a minute and refresh.</span>`
+    : state === "ready" ? `<span class="pl-ok">&#10003; Ready</span>` : "";
+  return lab + `<a class="pl-url" href="${e}" target="_blank" rel="noopener noreferrer" title="${e}">${escapeHtml(publicLinkShort(u))}</a>${note}` +
+    `<button type="button" class="pl-copy" onclick="navigator.clipboard.writeText('${e}').then(() => { this.textContent = 'Copied'; setTimeout(() => { this.textContent = 'Copy link'; }, 1500); })">Copy link</button>`;
+}
   if (!window.mermaid || !cards.length) return out;
   const wasDark = document.body.classList.contains("dark-theme");
   try {

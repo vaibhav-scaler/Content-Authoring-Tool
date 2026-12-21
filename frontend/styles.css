@@ -6169,3 +6169,10 @@ body.is-working, body.is-working * { cursor: progress !important; }
 .code-container .public-link-row .pl-url { color: #7dd3fc; }
 .code-container .public-link-row .pl-copy { color: #e2e8f0; background: transparent; border-color: #64748b; }
 .code-container .public-link-row .pl-copy:hover { background: #1e293b; }
+.public-link-row .pl-wait { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: #92400e; white-space: nowrap; }
+.public-link-row .pl-spin { width: 12px; height: 12px; border: 2px solid #fcd34d; border-top-color: #b45309; border-radius: 50%; animation: plspin 0.8s linear infinite; }
+@keyframes plspin { to { transform: rotate(360deg); } }
+.public-link-row .pl-off { color: #94a3b8; cursor: not-allowed; }
+.public-link-row .pl-copy:disabled { opacity: 0.45; cursor: not-allowed; }
+.public-link-row .pl-ok { font-weight: 700; color: #15803d; white-space: nowrap; }
+.public-link-row .pl-hint { flex: 1 1 100%; font-size: 0.76rem; color: #92400e; }
