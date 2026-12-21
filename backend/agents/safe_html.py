@@ -36,7 +36,7 @@ BASE_STYLE = ("<style>:root{color-scheme:light dark;}html,body{margin:0;padding:
               "font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}*{box-sizing:border-box;}body{padding:12px;}"
               "@media (prefers-color-scheme: dark){html,body{background:#0f172a;color:#f8fafc;}}"
               # an animation that sizes itself to the window (min-height:100vh) would make its frame grow without end, so the height comes from its content
-              "html,body{min-height:0!important;height:auto!important;}body{zoom:1.3;}</style>")        # shown larger: the model writes animations small
+              "html,body{min-height:0!important;height:auto!important;}body{zoom:1.3;max-width:100%;overflow-x:hidden;}button{font-size:14px;padding:6px 14px;}</style>")        # shown larger: the model writes animations small
 
 
 def esc(value) -> str:
@@ -233,7 +233,7 @@ def svg_data_uri(svg: str) -> str:
     return "data:image/svg+xml;charset=utf-8," + quote(svg or "")
 
 
-def visual_html(visual_type: Optional[str], content: Optional[str], caption: Optional[str] = None, frame_id: str = "v") -> str:
+def visual_html(visual_type: Optional[str], content: Optional[str], caption: Optional[str] = None, frame_id: str = "v", public_url: Optional[str] = None) -> str:
     """The embed for one visual, for the public page. The app builds the same thing in its own JavaScript."""
     if not content:
         return ""
@@ -244,7 +244,10 @@ def visual_html(visual_type: Optional[str], content: Optional[str], caption: Opt
         return ('<div class="visual-wrap" style="padding:14px;border:1px dashed #94a3b8;border-radius:10px;color:#94a3b8;">'
                 'This animation was cut off while it was being written, so it cannot play. It needs to be regenerated.</div>' + cap)
     if visual_type == "animation":
-        return (f'<div class="visual-wrap animation-wrap"><iframe class="animation-frame" id="anim-{esc(frame_id)}" sandbox="allow-scripts" '
+        link = (f'Open it and show it to learners: <a class="card-link" href="{esc(public_url)}" target="_blank" rel="noopener noreferrer">{esc(public_url)}</a>'
+                if public_url and str(public_url).startswith("https://") else "No public link yet. Approve this animation in the tool and its link appears here.")
+        printed = (f'<div class="anim-print"><b>Interactive animation{": " + esc(caption) if caption else ""}</b><br>{link}</div>')       # on paper and in a PDF it is a link, not a frozen frame
+        return (f'<div class="visual-wrap animation-wrap">{printed}<iframe class="animation-frame" id="anim-{esc(frame_id)}" sandbox="allow-scripts" '
                 f'referrerpolicy="no-referrer" loading="lazy" title="{esc(caption or "Animation")}" '
                 f'style="width:100%;height:360px;border:0;border-radius:10px;" srcdoc="{esc(animation_document(content))}"></iframe>{cap}</div>')
     if visual_type == "image":

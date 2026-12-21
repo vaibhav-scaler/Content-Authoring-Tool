@@ -80,3 +80,21 @@ def block(text: Optional[str]) -> str:
 
 def of_outline(outline: Any) -> str:
     return str(outline.get("shared_data") or "") if isinstance(outline, dict) else ""
+
+
+def for_example(outline: Any, example: Optional[str]) -> str:
+    """The dataset made for one of the class's several examples; for a class with one example, its one dataset."""
+    if not isinstance(outline, dict):
+        return ""
+    by = outline.get("shared_data_by") or {}
+    return str(by.get(example) or "") if example and by else of_outline(outline)
+
+
+def review_block(outline: Any) -> str:
+    """The shared data the reviewers check the cards against: the one dataset, or each example's own dataset with its label."""
+    if not isinstance(outline, dict):
+        return ""
+    by = outline.get("shared_data_by") or {}
+    if by and outline.get("examples"):
+        return "\n\n".join(f"[Data for the example \"{e}\"; only the cards that use this example follow it]\n{t}" for e, t in by.items() if t)
+    return of_outline(outline)

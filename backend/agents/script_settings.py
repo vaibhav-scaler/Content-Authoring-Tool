@@ -3,6 +3,7 @@ explanation style. Defined here and nowhere else: the page draws its form from `
 so the outline, the writer, the quiz buttons and the Add card popup all follow the same choices instead of each guessing.
 
 An empty choice means "not set": the AI decides from the class as before, and that part is left out of the prompts."""
+import re
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,6 +30,12 @@ def options() -> Dict[str, Any]:
 
 def _label(rows: List[Tuple[str, str]], key: Optional[str]) -> Optional[str]:
     return next((v for k, v in rows if k == key), None)
+
+
+def names_several(example: Optional[str]) -> bool:
+    """True when the running example field holds a list (commas, semicolons or line breaks). The AI is told how to use several examples; it is never asked to pick one silently."""
+    from agents.example_plan import example_list
+    return len(example_list(example)) >= 2
 
 
 def clean(language: Optional[str], quiz_types: Optional[List[str]], placement: Optional[str], example: Optional[str], style: Optional[str]) -> Dict[str, Any]:
@@ -69,7 +76,7 @@ def quiz_after(script) -> Optional[bool]:
     return None if p is None else p == "after"
 
 
-def lines(script) -> List[str]:
+def lines(script, with_example: bool = True) -> List[str]:
     """The choices as plain sentences, only for what was set."""
     s, out = of(script), []
     if s["language"]:
@@ -85,7 +92,14 @@ def lines(script) -> List[str]:
     elif s["placement"] == "before":
         out.append("Quiz placement: each quiz comes BEFORE the concept it tests: it asks first, and the cards right after it answer it. Write each quiz's plan note that way: learners predict first, and the next "
                    "card explains. Never write 'after teaching' or 'just taught' in a quiz's note.")
-    if s["example"]:
+    if s["example"] and not with_example:
+        pass
+    elif s["example"] and names_several(s["example"]):
+        out.append(f"Running examples the SME wrote: {s['example']}. If this names several separate examples, use all of them across the class: give each concept or section ONE of them, and keep that "
+                   "example's names and data the same wherever it appears. Never mix two examples inside one card, and do not invent a different one. These are the SME's preferences: use an example only where "
+                   "it genuinely helps explain an idea; a card that is clear without an example needs none. Card titles name the idea, never one of the examples. A change of example between parts of the class is "
+                   "intended and is never a breach of the one-running-example rule.")
+    elif s["example"]:
         out.append(f"Running example: {s['example']}. This is the SME's preferred example. Use it wherever it genuinely helps explain an idea, with the same names and data each time. Do not force it into a card "
                    "that does not need an example, and do not invent a different running story; a card that is clear without an example needs none.")
     if s["style"]:
@@ -93,7 +107,7 @@ def lines(script) -> List[str]:
     return out
 
 
-def prompt_block(script) -> str:
+def prompt_block(script, with_example: bool = True) -> str:
     """The text added to every AI prompt that uses the script's inputs. Empty when the SME set nothing."""
-    ls = lines(script)
+    ls = lines(script, with_example)
     return ("SCRIPT SETTINGS CHOSEN BY THE SME (follow them in every card):\n" + "\n".join(f"- {x}" for x in ls)) if ls else ""

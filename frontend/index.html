@@ -17,7 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <!-- Marked.js for Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=51.43">
+  <link rel="stylesheet" href="styles.css?v=51.50">
   <style>
     .studio-subnav-btn {
       display: inline-flex !important;
@@ -439,10 +439,10 @@
                   <label for="mixSlider">Difficulty mix <span class="req">*</span></label>
                   <span id="mixVal" class="slider-val">Not set</span>
                 </div>
-                <div class="gen-hint">How much of the class is for beginners and how much is advanced. Drag the slider, or use the arrow keys after selecting it.</div>
+                <div class="gen-hint">How much of the class is for beginners and how much is advanced. Drag the slider right for more beginner content, left for more advanced. Arrow keys work after selecting it.</div>
                 <div id="mixBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
                 <input type="range" id="mixSlider" min="0" max="100" step="5" value="30" class="range-slider gen-unset" required>
-                <div class="gen-scale"><span>Beginner</span><span>Advanced</span></div>
+                <div class="gen-scale"><span>All advanced</span><span>All beginner</span></div>
                 <div id="mixError" class="rev-error hidden">Set the difficulty mix: move the slider to choose how much of the class is beginner.</div>
               </div>
               <div class="form-group">
@@ -450,10 +450,10 @@
                   <label for="codeRatioSlider">Code share <span class="req">*</span></label>
                   <span id="codeRatioVal" class="slider-val">Not set</span>
                 </div>
-                <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams. Use the arrow keys after selecting the slider.</div>
-                <div class="gen-scale"><span>Theory</span><span>Code</span></div>
+                <div class="gen-hint">How many of the cards include code. The other cards are theory: words and diagrams. Drag the slider right for more code cards. Arrow keys work after selecting it.</div>
                 <div id="codeBar" class="gen-bar unset" aria-hidden="true"><span class="gen-bar-a"></span><span class="gen-bar-b"></span></div>
                 <input type="range" id="codeRatioSlider" min="0" max="60" step="5" value="20" class="range-slider gen-unset" required>
+                <div class="gen-scale"><span>No code</span><span>More code</span></div>
                 <div id="codeError" class="rev-error hidden">Set the code share: move the slider to choose how many cards include code.</div>
               </div>
             </div>
@@ -482,7 +482,7 @@
               <div class="form-group ss-span">
                 <label for="runningExample">Running example <span class="req">*</span></label>
                 <input type="text" id="runningExample" class="form-control" maxlength="400" placeholder="For example: a UPI payment, an ATM receipt, a food-delivery order">
-                <div class="gen-hint">Used through the class where it helps explain an idea. It is not forced into a card that does not need an example.</div>
+                <div class="gen-hint">Give one example, or several separated by commas. With several, each part of the class uses one of them and keeps its names and numbers the same. They are used where they help explain an idea, not forced into a card that does not need one.</div>
               </div>
             </div>
             <div id="settingsError" class="rev-error hidden" role="alert"></div>
@@ -919,25 +919,21 @@
     <div class="dashboard-page-container">
       <div class="dashboard-header-block">
         <div>
-          <h1 class="dashboard-heading">Admin System & Governance Console</h1>
+          <h1 class="dashboard-heading">Admin</h1>
         </div>
         <div>
-          <button id="refreshAdminDashboardBtn" class="btn btn-secondary">Refresh Diagnostics</button>
+          <button id="refreshAdminDashboardBtn" class="btn btn-secondary admin-refresh" title="Reload this page's data" aria-label="Refresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
         </div>
       </div>
 
 
       <!-- Admin Navigation Tabs -->
       <div class="admin-tab-nav">
-        <button id="adminTabBtnUsers" class="admin-tab-btn active" onclick="switchAdminTab('users')">Users & SME
-          Enrollment</button>
-        <button id="adminTabBtnCurriculum" class="admin-tab-btn" onclick="switchAdminTab('curriculum')">Curriculum
-          Architecture (Programs, Tracks & Modules)</button>
-        <button id="adminTabBtnScripts" class="admin-tab-btn" onclick="switchAdminTab('scripts')">Generated Scripts &
-          Approvals</button>
+        <button id="adminTabBtnUsers" class="admin-tab-btn active" onclick="switchAdminTab('users')">Users</button>
+        <button id="adminTabBtnCurriculum" class="admin-tab-btn" onclick="switchAdminTab('curriculum')">Curriculum</button>
+        <button id="adminTabBtnScripts" class="admin-tab-btn" onclick="switchAdminTab('scripts')">Scripts</button>
         <button id="adminTabBtnTat" class="admin-tab-btn" onclick="switchAdminTab('tat')">Turnaround</button>
-        <button id="adminTabBtnActivities" class="admin-tab-btn" onclick="switchAdminTab('activities')">User
-          Activities</button>
+        <button id="adminTabBtnActivities" class="admin-tab-btn" onclick="switchAdminTab('activities')">Activity</button>
       </div>
 
       <!-- Tab 1: Users, Roles & SME Program Enrollment -->
@@ -1038,9 +1034,15 @@
             <select id="adminScriptsMoFilter" class="form-control sa-select" onchange="filterAdminScriptsTable()" title="Scripts this Module Owner approved, or that wait in their programs">
               <option value="">All Module Owners</option>
             </select>
-            <label class="sa-date">From <input type="date" id="adminScriptsFromDate" class="form-control" onchange="filterAdminScriptsTable()"></label>
-            <label class="sa-date">to <input type="date" id="adminScriptsToDate" class="form-control" onchange="filterAdminScriptsTable()"></label>
+            <details class="sa-datebox" id="adminScriptsDateBox">
+              <summary>Date</summary>
+              <div class="sa-datepop">
+                <label class="sa-date">From <input type="date" id="adminScriptsFromDate" class="form-control" onchange="filterAdminScriptsTable()"></label>
+                <label class="sa-date">to <input type="date" id="adminScriptsToDate" class="form-control" onchange="filterAdminScriptsTable()"></label>
+              </div>
+            </details>
           </div>
+          <div id="adminScriptsCount" class="sa-count" aria-live="polite"></div>
 
           <div class="sa-table">
             <div class="sa-row sa-cols">
@@ -1145,6 +1147,11 @@
         <div class="form-group">
           <label>Stage Directions (Whiteboard / Staging)</label>
           <input type="text" id="editCardStageDir" class="form-control">
+        </div>
+        <div class="form-group">
+          <label>If a learner asks (instructor only, not read aloud)</label>
+          <textarea id="editCardFaqs" class="form-control" rows="5" placeholder="Q: Why do we start at index 1?&#10;A: So the first prefix is the empty one, which sums to 0.&#10;&#10;Q: What if n is 0?&#10;A: The answer is 0."></textarea>
+          <small style="display:block;margin-top:4px;color:var(--text-secondary);">Up to 4 questions, each with a short answer. Leave it empty for none. It is never read aloud and never counted in the time.</small>
         </div>
         <div class="form-group">
           <label>Verbatim Spoken Script (Dialog for Live Class)</label>
@@ -1888,7 +1895,8 @@
   </div>
 
   <script src="code_trace.js?v=2.1"></script>
-  <script src="app.js?v=74.40"></script>
+  <script src="visual_tools.js?v=1.1"></script>
+  <script src="app.js?v=74.63"></script>
 </body>
 
 </html>

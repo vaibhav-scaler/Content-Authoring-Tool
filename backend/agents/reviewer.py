@@ -233,6 +233,11 @@ def class_persona(class_title: Optional[str], program: Optional[str] = None) -> 
                 _PERSONA_CACHE["data"] = json.load(fh).get("classes", [])
         except (OSError, ValueError):
             _PERSONA_CACHE["data"] = []
+    from agents.shared_context import is_dsa
+    if is_dsa(class_title):                                # the one test of what a DSA class is (shared_context.is_dsa) also picks its auditor, so the two never disagree
+        algo = next((e for e in _PERSONA_CACHE["data"] if str(e.get("persona", "")).startswith("Algorithms")), None)
+        if algo:
+            return algo
     for text in ((class_title or "").lower(), (program or "").lower()):
         if not text:
             continue

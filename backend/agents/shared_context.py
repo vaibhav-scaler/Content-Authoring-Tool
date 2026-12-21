@@ -62,7 +62,20 @@ Rule = namedtuple("Rule", "id group check text")
 
 # A DSA class (arrays, complexity, recursion and the like) is taught with a worked dry run, a drawing and questions to the class, so its
 # cards hold far fewer spoken words than the same minutes of a concept class: the reference DSA scripts run 25 to 150 spoken words per card.
-DSA_LIMITS = {"words_per_minute": 16, "length_tolerance": (0.3, 1.2), "most_words": 180, "target_words": 110, "least_words": 30}
+DSA_LIMITS = {"words_per_minute": 40, "length_tolerance": (0.3, 1.2), "most_words": 350, "target_words": 250, "least_words": 30}
+
+# The spoken words a DSA card of each type holds, from the DSA blueprint (data/blueprints/dsa.md): (fewest, aim, most, never more than). A card is never cut mid-thought:
+# past "most" the writer trims side commentary, and past the last number the card is split in two. A table, a code block and the instructor-only learner questions are not counted.
+DSA_CARD_WORDS = {
+    "welcome": (100, 130, 160, 180),
+    "agenda": (25, 50, 70, 90),
+    "problem": (30, 55, 70, 90),
+    "quiz": (30, 80, 140, 160),          # the whole card: a lead-in of up to ~70 words and the spoken reveal of up to ~70
+    "concept": (130, 190, 250, 300),
+    "faq": (130, 190, 250, 300),
+    "recap": (130, 190, 250, 300),
+    "walkthrough": (180, 250, 320, 350),
+}
 
 _DSA_TEXT = re.compile(r"\b(dsa|data structures?|algorithms?|big[- ]?o|time complexity|space complexity|linked lists?|binary search|recursion|backtracking|"
                        r"dynamic programming|two[- ]pointers?|sliding window)\b", re.I)
@@ -78,8 +91,31 @@ def profile_of(*texts: Optional[str]) -> str:
     return "dsa" if is_dsa(*texts) else ""
 
 
-def word_budget(duration_mins: float, profile: str = "") -> Tuple[int, int]:
-    """(target, most) spoken words for a card that runs this long. The card's time slot is the limit, not the topic's appetite."""
+# Spoken at the usual pace (the rest of the card's minutes is chat, pauses and the quiz); every other DSA card is traced, drawn and asked about, at DSA_LIMITS["words_per_minute"].
+DSA_SPOKEN_AT_USUAL_PACE = ("welcome", "agenda", "quiz", "instructor_note")
+
+
+def pace_for(profile: str = "", card_type: str = "") -> float:
+    """Spoken words per minute for a card: the DSA pace for a DSA teaching card, the usual pace otherwise."""
+    if profile == "dsa" and str(card_type or "").strip().lower().replace(" ", "_") not in DSA_SPOKEN_AT_USUAL_PACE:
+        return float(DSA_LIMITS["words_per_minute"])
+    return float(LIMITS["words_per_minute"])
+
+
+def dsa_words(card_type: str) -> Optional[Tuple[int, int, int, int]]:
+    """(fewest, aim, most, never more than) spoken words of a DSA card of this type, or None for a type the blueprint sets no size for."""
+    return DSA_CARD_WORDS.get(str(card_type or "").strip().lower())
+
+
+def word_budget(duration_mins: float, profile: str = "", card_type: str = "") -> Tuple[int, int]:
+    """(target, most) spoken words for a card that runs this long. The card's time slot is the limit, not the topic's appetite. A DSA card of a known type follows the blueprint's sizes instead."""
+    if profile == "dsa" and dsa_words(card_type):
+        least, aim, most, _hard = dsa_words(card_type)
+        if duration_mins and float(duration_mins) > 0 and str(card_type or "").strip().lower() != "welcome":      # the card's own minutes cap it too, so a short card does not hold a long card's words (a welcome's minutes follow its words)
+            room = int(round(pace_for(profile, card_type) * float(duration_mins) * DSA_LIMITS["length_tolerance"][1] / 5.0) * 5)
+            most = max(min(most, room), min_words(duration_mins, profile, card_type))
+            aim = min(aim, most, int(round(pace_for(profile, card_type) * float(duration_mins) / 5.0) * 5))          # the aim reads in no more than the card's minutes
+        return aim, most
     if profile == "dsa":
         target = DSA_LIMITS["words_per_minute"] * float(duration_mins or 0)
         return (int(round(min(target, DSA_LIMITS["target_words"]) / 5.0) * 5),
@@ -88,8 +124,24 @@ def word_budget(duration_mins: float, profile: str = "") -> Tuple[int, int]:
     return int(round(target / 5.0) * 5), int(round(target * LIMITS["length_tolerance"][1] / 5.0) * 5)
 
 
-def min_words(duration_mins: float, profile: str = "") -> int:
+def word_ceiling(duration_mins: float, profile: str = "", card_type: str = "") -> int:
+    """The most spoken words a card may hold before it is too long: for a DSA card of a known type the blueprint's own "up to" figure (Concept, FAQ and Recap ~300, Walkthrough ~350), held to the
+    card's minutes; for any other card the usual maximum. The writer is asked for less (word_budget), so a card a little over that figure is not wrong."""
+    _, most = word_budget(duration_mins, profile, card_type)
+    d = dsa_words(card_type) if profile == "dsa" else None
+    if not d:
+        return most
+    hard = d[3]                                                     # the blueprint's own limit; a card's minutes follow its words, so they do not tighten it
+    return max(hard, most)
+
+
+def min_words(duration_mins: float, profile: str = "", card_type: str = "") -> int:
     """The fewest spoken words a teaching card of this length should hold."""
+    if profile == "dsa" and dsa_words(card_type):
+        least = dsa_words(card_type)[0]
+        if duration_mins and float(duration_mins) > 0:
+            least = min(least, int(round(pace_for(profile, card_type) * float(duration_mins) * 0.6 / 5.0) * 5) or least)          # a card holds at least 60% of what its minutes allow, up to the blueprint's own minimum
+        return least
     if profile == "dsa":
         return int(round(min(DSA_LIMITS["words_per_minute"] * float(duration_mins or 0) * DSA_LIMITS["length_tolerance"][0], DSA_LIMITS["least_words"]) / 5.0) * 5)
     return int(round(LIMITS["words_per_minute"] * float(duration_mins or 0) * LIMITS["length_tolerance"][0] / 5.0) * 5)
@@ -236,7 +288,7 @@ RULES: List[Rule] = [
     Rule("Q8", "QUIZZES", "auto", "A quiz card asks and does not teach: no headings or Key, Remember or Mistake callouts before the question. A topic that needs explaining first is a concept card, and the quiz follows it."),
     Rule("Q7", "QUIZZES", "auto", "A quiz is asked before it is explained: the right answer does not appear in the spoken text ahead of the question."),
     Rule("Q5", "QUIZZES", "auto", "No two quiz cards ask the same question, even with the same numbers. Each quiz tests a different idea."),
-    Rule("Q6", "QUIZZES", "auto", "In a quiz card the spoken answer is the answer, one reason and a lead into the next card, about 45 words at most. The quiz widget holds the full explanation."),
+    Rule("Q6", "QUIZZES", "auto", "In a quiz card the spoken answer is the answer, one reason and a lead into the next card, about 70 words at most (in a DSA class: the right answer and why each tempting wrong option fails). The quiz widget holds the per-option breakdown. The quiz widget holds the full explanation."),
     Rule("C3", "STRUCTURE", "auto", "Two code cards do not run the same example with the same output. Each new idea gets a fresh case."),
     Rule("N3", "ACCURACY", "auto",
          "A company or app is not a place. Write \"a cinema hall booked through a BookMyShow-style app\", never \"the BookMyShow hall\" or \"BookMyShow venue\"."),

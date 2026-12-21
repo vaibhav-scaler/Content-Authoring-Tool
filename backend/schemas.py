@@ -183,6 +183,8 @@ class OutlineResponse(BaseModel):
     cards: List[OutlineCardItem]
     sections: Optional[List[Dict[str, Any]]] = None
     running_example: Optional[str] = None
+    examples: Optional[List[str]] = None                  # several running examples, one per part of the class (see agents/example_plan.py)
+    examples_unused: Optional[List[str]] = None           # the examples the class has too few teaching parts to use
     assumptions: Optional[List[str]] = None
     visual_cards: Optional[List[Dict[str, Any]]] = None
     checks: Optional[List[Dict[str, Any]]] = None
@@ -247,6 +249,7 @@ class ScriptCardOut(BaseModel):
     target_words: int
     pedagogical_phase: str
     stage_directions: Optional[str] = None
+    learner_faqs: List[Dict[str, str]] = []
     content_script: str
     code_snippet: Optional[str] = None
     code_language: Optional[str] = None
@@ -261,6 +264,9 @@ class ScriptCardOut(BaseModel):
     code_run: Optional[Dict[str, Any]] = None   # what happened when the code was run
     visual_source: Optional[str] = None   # gemini | claude | placeholder
     visual_note: Optional[str] = None     # why a placeholder was used
+    quiz_public_url: Optional[str] = None     # the quiz as its own page, once the quiz is approved and published
+    code_public_url: Optional[str] = None     # the code walkthrough as its own page, once published
+    visual_public_url: Optional[str] = None   # animations and pictures: the public link, once published (agents/visual_publisher.py)
     sources: Optional[List[Dict[str, Any]]] = None
     is_approved: bool = False
     visual_missing: bool = False              # the card's words point at a diagram or picture that the card does not have
@@ -271,6 +277,7 @@ class ScriptCardOut(BaseModel):
     spoken_words: Optional[int] = None         # the words the instructor actually says (code, cues and markers excluded)
     word_budget: Optional[int] = None          # the words this card's minutes can hold
     words_max: Optional[int] = None            # the most it may hold (15% over)
+    pace_wpm: Optional[float] = None           # spoken words per minute this card is measured at (a welcome, agenda or quiz card of a DSA class is measured at the usual pace)
 
     class Config:
         from_attributes = True
@@ -351,6 +358,7 @@ class CardUpdateRequest(BaseModel):
     duration_mins: Optional[float] = None
     pedagogical_phase: Optional[str] = None
     stage_directions: Optional[str] = None
+    learner_faqs: Optional[List[Dict[str, str]]] = None
     content_script: Optional[str] = None
     code_snippet: Optional[str] = None
     code_language: Optional[str] = None

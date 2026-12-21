@@ -140,6 +140,8 @@ def _migrate_module_columns():
             conn.execute(text("ALTER TABLE script_cards ADD COLUMN sources_json TEXT"))
         if "code_run_json" not in card_cols:
             conn.execute(text("ALTER TABLE script_cards ADD COLUMN code_run_json TEXT"))
+        if "learner_faqs" not in card_cols:
+            conn.execute(text("ALTER TABLE script_cards ADD COLUMN learner_faqs TEXT"))
         class_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(classes)"))}
         if "junction_number" not in class_cols:
             conn.execute(text("ALTER TABLE classes ADD COLUMN junction_number INTEGER"))
@@ -2764,6 +2766,7 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
         agenda_items=[a for a in _script_scope(script)[1] if str(a).strip()],
         continuity=_continuity_summary(script, db),
         running_example=outline_data.get("running_example"),
+        examples=outline_data.get("examples") if isinstance(outline_data, dict) else None, examples_unused=outline_data.get("examples_unused") if isinstance(outline_data, dict) else None,
         assumptions=outline_data.get("assumptions"),
         overlap_analysis=f"{len(outline_data.get('overlap_flags', []))} overlap flags. {len(outline_data.get('visual_cards') or [])} visual cards planned."
     )
@@ -2772,9 +2775,14 @@ def create_script_outline(script_id: int, _actor: User = Depends(script_guard(Tr
 SOFT_EXAMPLE_NOTE = " (the SME's preferred example: use it only where it helps explain an idea, with the same names and data; a card that is clear without an example uses none)"
 
 
+SOFT_EXAMPLES_NOTE = (" (the SME named several examples: use all of them across the class, one per concept or section, with each example's names and data kept the same wherever it appears; "
+                      "never mix two examples in one card; a card that is clear without an example uses none; if this is really one example described in detail, treat it as one)")
+
+
 def _soft_example(example: str) -> str:
-    """The running example as the writer is told it: a preference, not a rule to put it in every card."""
-    return f"{example}{SOFT_EXAMPLE_NOTE}"
+    """The running example as the writer is told it: a preference, not a rule to put it in every card. A list of examples is spread across the class."""
+    from agents import script_settings as _ss
+    return f"{example}{SOFT_EXAMPLES_NOTE if _ss.names_several(example) else SOFT_EXAMPLE_NOTE}"
 
 
 def _example_for_review(script):
@@ -3000,7 +3008,12 @@ def _reset_outline_example(script, before: dict, after: dict) -> bool:
     outline.setdefault("plan_settings", before)                                    # an older outline: the plan was made under what the settings were before this change
     if after.get("example"):
         outline["running_example"], outline["running_example_soft"] = after["example"], True
+    from agents import example_plan as _epr
+    if _script_profile(script) != "dsa":                                           # a new list of examples is spread over the class again; one example clears the plan
+        _epr.assign(outline, _epr.example_list(after.get("example")), (script.quiz_placement or "") == "after")
     outline.pop("shared_data", None)
+    outline.pop("shared_data_by", None)
+    outline.pop("shared_data_for_by", None)
     script.outline_json = json.dumps(outline)
     return True
 
@@ -3032,11 +3045,19 @@ def script_settings_options() -> dict:
     return _ss.options()
 
 
-def _resources_with_feedback(script) -> Optional[str]:
-    """The SME's reference material, plus what the Module Owner asked to change while the script is being revised, so the outline and the cards answer it."""
+def _resources_with_feedback(script, for_card: bool = False) -> Optional[str]:
+    """The SME's reference material, plus what the Module Owner asked to change while the script is being revised, so the outline and the cards answer it. `for_card`: a card being written
+    is told its own example separately, so the class-wide list of examples is left out of what it reads."""
     from agents import script_settings as _ss
     base = script.additional_resources
-    block = _ss.prompt_block(script)
+    _several = False
+    if for_card:
+        try:
+            from agents import example_plan as _epf
+            _several = bool(_epf.active(json.loads(script.outline_json) if script.outline_json else None))
+        except ValueError:
+            _several = False
+    block = _ss.prompt_block(script, with_example=not _several)
     if block:
         base = ((base or "").rstrip() + "\n\n" + block).strip()                     # the SME's script-wide choices go to the outline, the writer and every card
     if script.revision_note and script.status != "GTG":
@@ -3193,12 +3214,32 @@ def _welcome_guard(script, db: Session, card_indexes: list) -> list:
         card = db.query(ScriptCard).filter(ScriptCard.script_id == script.id, ScriptCard.card_index == idx).first()
         if card is None or (card.pedagogical_phase or "").lower() != "welcome" or not (card.content_script or "").strip():
             continue
+        if _script_profile(script) == "dsa":
+            from agents import blueprint as _bpw
+            fixed, fixed_cue = _bpw.untime_pauses(card.content_script), _bpw.untime_pauses(getattr(card, "stage_directions", "") or "")          # a length on a pause is taken off in code, in the text and in the cue
+            if fixed != card.content_script or fixed_cue != (getattr(card, "stage_directions", "") or ""):
+                card.content_script = fixed
+                if getattr(card, "stage_directions", None):
+                    card.stage_directions = fixed_cue
+                notes.append(f"Card {idx}: the length was taken off a pause, as a pause is written without one.")
         text = card.content_script
-        if _chat_problems(script, card, text):
-            instruction = ("Rewrite this welcome so it only welcomes the learners back and leads into the agenda: no preview of topics or outcomes, no teaching or definitions, no claims about the "
-                           "module that the agenda or curriculum do not give, paragraphs of at most 4 sentences, simple English, and end by moving on to the agenda card.")
+        found = _chat_problems(script, card, text)
+        if found:
+            if _script_profile(script) == "dsa":
+                # A DSA welcome follows the DSA blueprint (a greeting with a check-in question, an everyday hook, a bridge or a fresh start, one small step at a time, a lead into the agenda).
+                # The rewrite fixes only what was found and keeps all of that; it never cuts the welcome down to a greeting.
+                instruction = ("Fix only these problems in this welcome: " + "; ".join(found) + ". Keep everything else: the greeting with a short check-in question for the chat, the everyday hook, "
+                               "the bridge to the previous class (or the fresh start), the line that the class moves one small step at a time, and the one-line lead into the agenda. Keep it 3 to 5 "
+                               "short paragraphs of 100 to 160 words with a blank line between them, in simple English. Do not shorten it, and add no teaching, no code and no preview of the topics.")
+            else:
+                instruction = ("Rewrite this welcome so it only welcomes the learners back and leads into the agenda: no preview of topics or outcomes, no teaching or definitions, no claims about the "
+                               "module that the agenda or curriculum do not give, paragraphs of at most 4 sentences, simple English, and end by moving on to the agenda card.")
             new, _left = _chat_answer_without_problems(script.id, db, card, text, instruction, before=text)
-            if new.strip() and new != text:
+            keep_old = False
+            if _script_profile(script) == "dsa" and new.strip():
+                from agents import blueprint as _bp
+                keep_old = len(_bp.welcome_problems(new)) > len(_bp.welcome_problems(text))          # a rewrite that loses more of the blueprint flow than it fixes is dropped
+            if new.strip() and new != text and not keep_old:
                 card.content_script = new
                 notes.append(f"Card {idx}: the welcome was rewritten because it previewed the class or taught.")
         words = len(spoken_text(card.content_script).split())
@@ -3217,15 +3258,19 @@ def _plain_english_ask(script_id: int):
 def _style_rules_for(script) -> list:
     """Extra writing rules for a kind of class. A DSA class is taught without naming a language, with a fresh everyday story for each idea, a different welcome each
     class, and an agenda with no times (the SME's review of the DSA scripts)."""
-    from agents.reviewer import class_persona
-    cls = script.class_entity
-    program = cls.module.track.program.name if cls is not None and cls.module is not None and cls.module.track is not None and cls.module.track.program is not None else None
-    persona = class_persona(cls.title if cls is not None else None, program)
-    if not persona or not str(persona.get("persona", "")).startswith("Algorithms"):
+    if _script_profile(script) != "dsa":                    # one decision: the profile that sets the word budgets also sets these rules
         return []
+    from agents import script_settings as _ss
+    lang = _ss.of(script)["language"]
+    if lang and lang not in ("none", "pseudocode"):
+        lang_rule = (f"Write every code_snippet in {dict(_ss.LANGUAGES).get(lang, lang)}, the language the SME chose, with code_language \"{lang}\". Keep it simple and readable, and describe each part of it in plain words. "
+                     "Name the language freely.")
+    else:
+        lang_rule = ("No programming language is chosen, so write every code_snippet as pseudocode in this style, code_language \"pseudocode\": Function name(Array[], L, R){ ... }, for(i -> 0 to N-1){ ... }, "
+                     "sum += Array[j], print(sum); no real-language syntax, and describe the code in plain words. Stage directions say walk through or trace it, not run it (pseudocode cannot run).")
     return [
-        "Teach language-agnostically: stage directions never say to run the code (pseudocode cannot run): say walk through or trace it. Write every code_snippet as pseudocode in this style, code_language \"pseudocode\": Function name(Array[], L, R){ ... }, for(i -> 0 to N-1){ ... }, sum += Array[j], print(sum); no real-language syntax, never name a language, and describe the code in plain words.",
-        "Pick one everyday story for this class (a library, deliveries, a cricket scoreboard, a bank, a cinema) and use only it, with the same names, all the way through. It must differ from the previous class's story. Invent fresh data for it.",
+        lang_rule,
+        "Use a short everyday analogy (a library, deliveries, a cricket scoreboard, a bank, a cinema) where the card's blueprint asks for one, and say where it stops fitting. Keep names and data the same inside one card. A new idea may bring a new analogy.",
         "Never use, compare with or name an idea or formula before the card that teaches it. Teach it first, then use it.",
         "The welcome is different every class: open with something specific to today's topic, such as a surprising number, a short puzzle or a problem from the last class. No stock opening, no recap list, and not the cinema story.",
         "Every card with code says its time and space complexity (a bold \"Time and space.\" lead-in, not a sub-heading), and says whether a faster or leaner way exists or this is already the optimised one. A quiz card gives this after the answer.",
@@ -3234,7 +3279,67 @@ def _style_rules_for(script) -> list:
 
 
 def _untimed_agenda(script) -> bool:
-    return any("no times" in r for r in _style_rules_for(script))
+    return _script_profile(script) == "dsa" or any("no times" in r for r in _style_rules_for(script))       # a DSA agenda is its topics in order, never with minutes (the DSA blueprint)
+
+
+_PACED_AS_USUAL = ("welcome", "agenda", "quiz", "instructor_note", "instructor note")
+
+
+def _faqs_text(written: dict) -> Optional[str]:
+    """The instructor-only "If a learner asks" list the writer returned for a card, as the text kept in the card's column."""
+    from agents.learner_faqs import dump
+    return dump(written.get("learner_faqs"))
+
+
+def _faqs_dump(items) -> Optional[str]:
+    from agents.learner_faqs import dump
+    return dump(items)
+
+
+def _faq_list(text) -> list:
+    from agents.learner_faqs import load
+    return load(text)
+
+
+def _card_profile(card, profile: str) -> str:
+    """The length profile a card is measured with. In a DSA class only the teaching cards are the short, trace-and-draw kind: a welcome, an agenda and a quiz card are spoken at the usual pace."""
+    return "" if (card.pedagogical_phase or "").strip().lower() in _PACED_AS_USUAL else profile
+
+
+def _previous_class_for_welcome(script, db: Session) -> Optional[dict]:
+    """What the DSA welcome may say about the class before it: {"title", "ending", "known"} when a previous class of the module exists, or the SME's own previous-class text
+    ({"title": None, "ending": <text>, "known": True}); None when nothing was given, and the welcome then starts fresh and invents no recap."""
+    prev = _continuity_context(script, db)["previous"]
+    if prev:
+        ending = (prev.get("ending") or "").strip()
+        return {"title": prev.get("title"), "ending": ending, "known": bool(ending or prev.get("has_record"))}
+    from agents.shared_context import _previous_script_text
+    text = _previous_script_text(script.previous_script_context)
+    if text and text.strip():
+        return {"title": None, "ending": text.strip()[:1500], "known": True}
+    return None
+
+
+def _welcome_blueprint_rules(script, db: Session) -> list:
+    """The DSA welcome flow from data/blueprints/dsa.md, with what is known about the previous class, as the style rules of the welcome card. Empty for any other class, and for the
+    first class of a program (that welcome is approved and said word for word)."""
+    if _script_profile(script) != "dsa" or _program_opening(script):
+        return []
+    from agents import blueprint
+    text = blueprint.block("dsa", "welcome")
+    if not text:
+        return []
+    prev = _previous_class_for_welcome(script, db)
+    if prev is None:
+        bridge = "PREVIOUS CLASS FOR THIS WELCOME: none was given. Start fresh on today's topic. Do not say or imply there was an earlier class, and do not invent a recap."
+    elif prev["known"]:
+        bridge = ("PREVIOUS CLASS FOR THIS WELCOME: " + (f'"{prev["title"]}". ' if prev.get("title") else "") +
+                  (f"What it ended with: {prev['ending']}. " if prev.get("ending") else "") +
+                  "Link to this in the bridge, using only what is written here. If today is a completely new topic, bridge through a shared problem-solving habit or bottleneck from that class.")
+    else:
+        bridge = (f'PREVIOUS CLASS FOR THIS WELCOME: "{prev["title"]}", but no summary of it is available. You may name it as the last class, but say nothing about what it covered. '
+                  "Bridge through a general problem-solving habit instead.")
+    return [text, bridge]
 
 
 def _agenda_without_times(script) -> bool:
@@ -3416,7 +3521,15 @@ def _script_profile(script) -> str:
     from agents.shared_context import profile_of
     cls = getattr(script, "class_entity", None)
     mod = getattr(cls, "module", None) if cls is not None else None
-    return profile_of(getattr(script, "custom_class_title", None), getattr(cls, "title", None), getattr(mod, "name", None))
+    if profile_of(getattr(script, "custom_class_title", None), getattr(cls, "title", None), getattr(mod, "name", None)):
+        return "dsa"
+    # The persona list (data/class_personas.json) also knows some DSA words the title test does not ("array", "sorting", "complexity"): such a class gets the same profile,
+    # so its word budgets, checks and style rules come from one decision and never split between the two.
+    from agents.reviewer import class_persona
+    track = getattr(mod, "track", None) if mod is not None else None
+    program = getattr(getattr(track, "program", None), "name", None) if track is not None else None
+    persona = class_persona(getattr(script, "custom_class_title", None) or getattr(cls, "title", None), program)
+    return "dsa" if persona and str(persona.get("persona", "")).startswith("Algorithms") else ""
 
 
 def _effective_title(script) -> str:
@@ -3596,10 +3709,14 @@ def _outline_checks(script, outline_data):
     from agents.rule_checker import check_outline
     from agents.outliner import min_animations_for
     title, agendas, outcomes = _script_scope(script)
-    return check_outline(outline_data, int(script.duration_minutes), agendas, outcomes, title,
-                         required_topics=_opening_kit_topics(script), min_animations=min_animations_for(_track_name(script)),
-                         beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio,
-                         upcoming=_continuity_context(script, object_session(script))["upcoming"] if object_session(script) is not None else None)
+    found = check_outline(outline_data, int(script.duration_minutes), agendas, outcomes, title,
+                          required_topics=_opening_kit_topics(script), min_animations=min_animations_for(_track_name(script)),
+                          beginner_pct=script.content_mix_beginner, code_ratio=script.code_ratio,
+                          upcoming=_continuity_context(script, object_session(script))["upcoming"] if object_session(script) is not None else None)
+    if _script_profile(script) == "dsa":                      # the DSA class flow (data/blueprints/dsa.md) names what a DSA class holds: what is missing is said, not invented
+        from agents.outliner import dsa_flow_gaps
+        found = list(found) + [{"level": "minor", "problem": g, "rule": "FLOW"} for g in dsa_flow_gaps(outline_data)]
+    return found
 
 class OutlineBalanceBody(BaseModel):
     undo: bool = False
@@ -4054,7 +4171,7 @@ def add_written_card(script_id: int, payload: ScriptCardAddRequest, _actor: User
         planned = [c for _sid, c in _outline_card_list(outline)]
         for r, plan_card in zip(ordered, planned):
             r.duration_mins = round(float(plan_card.get("duration_sec") or 0) / 60.0, 1)
-            r.target_words = word_budget(r.duration_mins, _script_profile(script))[0]
+            r.target_words = word_budget(r.duration_mins, _script_profile(script), r.pedagogical_phase)[0]
         outline["total_duration_sec"] = sum(int(c.get("duration_sec") or 0) for c in planned)
         script.outline_json = json.dumps(outline)
     db.flush()
@@ -4108,7 +4225,7 @@ def delete_written_card(script_id: int, card_index: int, _actor: User = Depends(
         profile = _script_profile(script)
         for r, pc in zip(rest, planned):
             r.duration_mins = round(float(pc.get("duration_sec") or 0) / 60.0, 1)
-            r.target_words = word_budget(r.duration_mins, profile)[0]
+            r.target_words = word_budget(r.duration_mins, profile, r.pedagogical_phase)[0]
         outline["total_duration_sec"] = sum(int(pc.get("duration_sec") or 0) for pc in planned)
         script.outline_json = json.dumps(outline)
         still = " ".join(str(a) for pc in planned for a in (pc.get("agenda_items") or []))
@@ -4185,6 +4302,7 @@ def get_script_outline(script_id: int, _actor: User = Depends(script_guard(False
         agenda_items=[a for a in _script_scope(script)[1] if str(a).strip()],
         continuity=_continuity_summary(script, db),
         running_example=outline_data.get("running_example") if isinstance(outline_data, dict) else None,
+        examples=outline_data.get("examples") if isinstance(outline_data, dict) else None, examples_unused=outline_data.get("examples_unused") if isinstance(outline_data, dict) else None,
         assumptions=outline_data.get("assumptions") if isinstance(outline_data, dict) else None,
         language_stale=_stale_language_parts(db, script, outline_data),
         overlap_analysis="Loaded active outline."
@@ -4468,6 +4586,7 @@ def handle_outline_action(script_id: int, payload: OutlineApprovalRequest, _acto
         plan_summary=outline_data.get("plan_summary") if isinstance(outline_data, dict) else None,
         continuity=_continuity_summary(script, db),
             running_example=outline_data.get("running_example"),
+            examples=outline_data.get("examples") if isinstance(outline_data, dict) else None, examples_unused=outline_data.get("examples_unused") if isinstance(outline_data, dict) else None,
             assumptions=outline_data.get("assumptions"),
             instruction_notes=instruction_notes or None,
             overlap_analysis=f"ReThink applied with feedback: '{payload.revision_feedback or 'Divergent structure requested'}'"
@@ -4710,7 +4829,7 @@ def _apply_local_card_directive(target_card: dict, user_prompt: str) -> str:
 # 4. SECTION-BY-SECTION SCRIPT GENERATION & ATTRIBUTES ENRICHMENT
 # ==============================================================================
 
-def _card_flow(earlier, start_card: int, flat_outline) -> dict:
+def _card_flow(earlier, start_card: int, flat_outline, examples=None) -> dict:
     """Where this card sits in the class: the words the previous card ended with and the card that comes next, so it joins them
     instead of standing alone. `earlier` are the cards already written, `flat_outline` is [(section, card spec)] for the whole class."""
     from agents.rule_checker import spoken_tail
@@ -4731,10 +4850,12 @@ def _card_flow(earlier, start_card: int, flat_outline) -> dict:
         if spec.get("level"):
             prev_level = spec["level"]
             break
+    from agents import example_plan as _ep
     return {
         "position": f"{start_card} of {len(flat_outline)}", "level": here.get("level"), "previous_level": prev_level, "previous": prev,
         "next": ({"title": next_spec.get("title"), "type": next_spec.get("card_type"), "covers": "; ".join((next_spec.get("agenda_items") or [])[:2])}
                  if next_spec else None),
+        "example": _ep.flow([c for _s, c in flat_outline], start_card - 1, examples or []),          # several examples: which one this card uses, and the bridge from the last
     }
 
 
@@ -4762,6 +4883,19 @@ def generate_section(
         raise HTTPException(status_code=400, detail="Must generate outline first.")
 
     outline_raw = json.loads(script.outline_json)
+    if start_card != end_card and isinstance(outline_raw, dict) and outline_raw.get("sections"):
+        from agents.writer import live_llm_available as _live
+        if _live():
+            # A range of cards is written as one card after another through the single-card flow, so every card gets its own blueprint block, the second try, the shortening,
+            # the learner questions, the code run and the guards. (The older batch writer below is only the fallback when no live model is set.)
+            planned = _outline_card_list(outline_raw)
+            last = min(end_card, len(planned))
+            parts = [generate_section(script_id=script_id, start_card=n, end_card=n, section_id=planned[n - 1][0], user_prompt=None, _actor=_actor, db=db)
+                     for n in range(start_card, last + 1)]
+            if parts:
+                done = parts[-1]
+                return {**done, "batch_range": f"{start_card}-{last}", "cards_drafted_count": sum(p_.get("cards_drafted_count", 0) for p_ in parts),
+                        "quiz_notes": [n_ for p_ in parts for n_ in (p_.get("quiz_notes") or [])]}
     if _snap_to_sme_agenda(script, outline_raw):                         # a card is written from the SME's agenda items, not from a reworded copy of them
         script.outline_json = json.dumps(outline_raw)
         db.commit()
@@ -4796,7 +4930,7 @@ def generate_section(
         learning_outcomes=_effective_outcomes(script),
         api_docs=script.api_docs,
         reference_urls=script.reference_urls,
-        additional_resources=_resources_with_feedback(script),
+        additional_resources=_resources_with_feedback(script, for_card=True),
         previous_script_context=script.previous_script_context
     )
 
@@ -4814,7 +4948,11 @@ def generate_section(
 
     # The class's one example dataset: made once, then part of the running example, so every card, code block and diagram uses the same data
     from agents import class_data
-    if isinstance(outline_raw, dict) and outline_raw.get("sections") and live_llm_available():
+    from agents import example_plan as _ep
+    _examples = _ep.active(outline_raw)                                          # several running examples, one per part of the class (empty for one example)
+    if _examples and isinstance(outline_raw, dict) and outline_raw.get("sections") and live_llm_available():
+        _shared_data_by_example(script, outline_raw, effective_title, agendas, db)
+    elif isinstance(outline_raw, dict) and outline_raw.get("sections") and live_llm_available():
         _cards_flat = [c for sec in outline_raw["sections"] for c in sec.get("cards", [])]
         _shared = _shared_data_for(script, outline_raw, _cards_flat, running_example, effective_title, agendas, db)
         if _shared:
@@ -4834,12 +4972,18 @@ def generate_section(
                 db=db, class_id=script.class_id, duration_minutes=script.duration_minutes,
                 content_mix_beginner=script.content_mix_beginner, code_ratio=script.code_ratio, custom_title=effective_title,
                 custom_agendas=agendas, learning_outcomes=_effective_outcomes(script), api_docs=script.api_docs,
-                reference_urls=script.reference_urls, additional_resources=_resources_with_feedback(script), kit_focus=focus,
+                reference_urls=script.reference_urls, additional_resources=_resources_with_feedback(script, for_card=True), kit_focus=focus,
                 previous_script_context=script.previous_script_context)
             planned_visuals = [v for v in (outline_raw.get("visual_cards") or []) if v.get("parent_card_id") == spec.get("card_id")]
             spec, _language_note = _language_aligned_spec(script, spec, planned_visuals)          # the card follows the script's language, not the outline's old wording
             spec = {**spec, "visuals": [{k: v.get(k) for k in ("visual_id", "kind", "title", "prompt")} for v in planned_visuals]}
             style = _style_rules_for(script)
+            if str(spec.get("card_type") or "").lower() == "welcome":
+                _bp_rules = _welcome_blueprint_rules(script, db)
+                if _bp_rules:                                                 # the DSA welcome blueprint replaces the older "different every class" welcome rule
+                    style = [r for r in style if not r.startswith("The welcome is different every class")] + _bp_rules
+                    _prev_w = _previous_class_for_welcome(script, db)
+                    spec["previous_class_title"] = (_prev_w or {}).get("title") if (_prev_w or {}).get("known") else None
             if style:
                 spec["style_rules"] = style
             if _script_profile(script):
@@ -4860,7 +5004,10 @@ def generate_section(
             all_asked = [x for x in (_quiz_asked(c_) for c_ in earlier[:-8]) if x]
             if all_asked and digest:
                 digest[0]["earlier_quizzes_asked"] = all_asked[-6:]
-            flow = _card_flow(earlier, start_card, flat_outline)
+            flow = _card_flow(earlier, start_card, flat_outline, _examples)
+            if _examples:                                                          # this card's own example and that example's own dataset, nothing from the others
+                _mine = (flow.get("example") or {}).get("this")
+                running_example = _ep.writer_text(_mine, _examples, spec.get("card_type"), class_data.block(class_data.for_example(outline_raw, _mine)) if _mine else "")
             if not flow.get("next"):                                             # the last card closes the class: it also says what the next class covers
                 flow["next_class"] = _next_class_preview(script, db)
             terms = list(dict.fromkeys(t.strip() for c in earlier for t in _re.findall(r"\*\*([^*\n]{2,60})\*\*", c.content_script or "")))[:40]
@@ -4882,10 +5029,12 @@ def generate_section(
             for written in sec_out.get("cards", []):
                 written["card_id"] = spec.get("card_id")
             sec_out = _second_try_if_broken(sec_out, spec, _write, block_a)      # sources, sub-headings and the opening are checked now, and fixed with one more try
-            if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap"):
+            if spec.get("profile") == "dsa" and str(spec.get("card_type") or "").lower() in ("concept", "problem", "walkthrough", "faq", "recap", "welcome", "agenda"):
                 from agents.writer import shorten_card
                 from agents.shared_context import word_budget as _dsa_budget
-                _cap = _dsa_budget(float(spec.get("duration_sec") or 300) / 60.0, "dsa")[1]
+                from agents.shared_context import dsa_words as _dsa_words
+                _most = _dsa_budget(float(spec.get("duration_sec") or 300) / 60.0, "dsa", spec.get("card_type"))[1]
+                _cap = min((_dsa_words(spec.get("card_type")) or (0, 0, 0, 350))[3] or 350, int(_most * 1.25))          # never more than the blueprint's limit, and a short card is held to its own minutes
                 for written in sec_out.get("cards", []):                      # the model overshoots the limit it is told: a DSA card well over it is shortened once
                     _k = "body_markdown" if written.get("body_markdown") else "content_script"
                     if written.get(_k):
@@ -4971,6 +5120,10 @@ def generate_section(
             dur = round(c.get("duration_sec", 300) / 60.0, 1) if c.get("duration_sec") else c.get("duration_mins", 5.0)
             from agents.rule_checker import strip_duplicate_code
             body = strip_duplicate_code(body, c.get("code_snippet"))         # the code has its own box: not twice
+            from agents.learner_faqs import split_from_body as _split_faqs
+            body, _faqs_in_body = _split_faqs(body)                           # an "If a learner asks" list the writer put in the text is kept apart: never read aloud or counted
+            if _faqs_in_body and not c.get("learner_faqs"):
+                c["learner_faqs"] = _faqs_in_body
             from agents.rule_checker import normalize_quiz_text
             body = normalize_quiz_text(body, c.get("quiz_json"))             # a quiz card points at its quiz; the question and options are not printed twice
 
@@ -4988,6 +5141,7 @@ def generate_section(
                 card_obj.duration_mins = dur
                 card_obj.pedagogical_phase = c.get("card_type", "Concept").title()
                 card_obj.stage_directions = stage_note
+                card_obj.learner_faqs = _faqs_text(c)
                 card_obj.content_script = body
                 card_obj.code_snippet = c.get("code_snippet")
                 card_obj.code_language = c.get("code_language")
@@ -5001,9 +5155,10 @@ def generate_section(
                     card_index=idx,
                     title=c.get("title", f"Card {idx}"),
                     duration_mins=dur,
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur, _script_profile(script))[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(dur, _script_profile(script), c.get("card_type"))[0],
                     pedagogical_phase=c.get("card_type", "Concept").title(),
                     stage_directions=stage_note,
+                    learner_faqs=_faqs_text(c),
                     content_script=body,
                     code_snippet=c.get("code_snippet"),
                     code_language=c.get("code_language"),
@@ -5048,7 +5203,7 @@ def generate_section(
                     card_index=c.get("card_index"),
                     title=c.get("title"),
                     duration_mins=c.get("duration_mins"),
-                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0, _script_profile(script))[0],
+                    target_words=__import__("agents.shared_context", fromlist=["word_budget"]).word_budget(c.get("duration_mins") or 5.0, _script_profile(script), c.get("pedagogical_phase"))[0],
                     pedagogical_phase=c.get("pedagogical_phase", "Concept"),
                     content_script=c.get("content_script"),
                     code_snippet=c.get("code_snippet"),
@@ -5087,6 +5242,7 @@ def generate_section(
     written_cards = db.query(ScriptCard).filter(ScriptCard.script_id == script_id, ScriptCard.content_script != "").count()
     if total_cards and written_cards >= total_cards:
         _make_total_exact(script_id, db)               # the whole script is written: its cards fill the class time exactly
+    _publish_visuals_soon(script_id)
     return {
         "script_id": script_id,
         "batch_range": f"{start_card}-{end_card}",
@@ -5149,6 +5305,13 @@ def _run_card_code(card: ScriptCard, expected_error: Optional[str] = None) -> di
         except ValueError:
             pass
     result = run_code(card.code_snippet, card.code_language, expected_error)
+    try:
+        before = json.loads(card.code_run_json) if card.code_run_json else {}
+        for key in ("public_url", "published_hash"):       # a new run must not forget where the walkthrough is already online
+            if isinstance(before, dict) and before.get(key):
+                result[key] = before[key]
+    except ValueError:
+        pass
     card.code_run_json = json.dumps(result)
     return result
 
@@ -5222,6 +5385,7 @@ def run_card_code_now(script_id: int, card_index: int, repair: bool = False, pay
         raise HTTPException(status_code=400, detail="This card has no code.")
     result = _fix_and_run_card_code(card, allow_repair=repair)
     db.commit()
+    _publish_visuals_soon(script_id)                       # a walkthrough that now passes (or changed) goes online
     return {"card_index": card_index, "code_snippet": card.code_snippet, "code_run": result, "saved": True}
 
 # ==============================================================================
@@ -5373,6 +5537,12 @@ def _regenerate_visual_asset(script, db: Session, visual_id: str, instruction: O
     moved_on = bool(card_lang and made_for and _norm(made_for) != card_lang)          # the class's example data was remade for another language after this card was written
     if moved_on:
         running_example = ""                                                          # this card keeps its own example: its text is what the picture is drawn from
+    elif isinstance(outline, dict) and _class_data_active(outline):
+        from agents import example_plan as _epv                                                       # several examples: the card's own example and that example's own dataset
+        _specs = [c for sec in outline.get("sections") or [] for c in sec.get("cards", [])]
+        _mine = _epv.resolve(_specs, card_index - 1, _epv.active(outline))
+        running_example = _epv.writer_text(_mine, _epv.active(outline), (_specs[card_index - 1].get("card_type") if 0 < card_index <= len(_specs) else ""),
+                                           _class_data.block(_class_data.for_example(outline, _mine)) if _mine else "")
     elif _class_data.of_outline(outline):
         running_example = f"{running_example}\n\n{_class_data.block(_class_data.of_outline(outline))}"      # a redrawn diagram uses the class's data too
     # Asking again means the SME did not like the last web picture: remember it so the search never offers it again
@@ -5402,6 +5572,15 @@ def _regenerate_visual_asset(script, db: Session, visual_id: str, instruction: O
     return asset, spec, card_index, row
 
 
+def _publish_visuals_soon(script_id: int) -> None:
+    """Put the script's animations and pictures online (agents/visual_publisher.py) in the background. Does nothing until publishing is set up, and never affects the request."""
+    try:
+        from agents import visual_publisher
+        visual_publisher.publish_in_background(script_id, SyncSessionLocal)
+    except Exception as exc:
+        print(f"Could not start publishing the visuals ({type(exc).__name__}).")
+
+
 @app.post("/api/scripts/{script_id}/visuals/{visual_id}/regenerate")
 def regenerate_visual(script_id: int, visual_id: str, payload: VisualRegenerateRequest = Body(default=VisualRegenerateRequest()),
                       _actor: User = Depends(script_guard(True)), db: Session = Depends(get_db)):
@@ -5418,6 +5597,7 @@ def regenerate_visual(script_id: int, visual_id: str, payload: VisualRegenerateR
         raise HTTPException(status_code=502, detail="The visual could not be made this time. The old one is unchanged; try again.")
     _reopen_if_approved(db, script_id, _actor)
     db.commit()
+    _publish_visuals_soon(script_id)
     summary = _visual_summary(spec, card_index, row)
     if asset.get("source") == "placeholder":
         summary["warning"] = asset.get("note") or "A placeholder was used because the generator could not answer."
@@ -5445,6 +5625,8 @@ def approve_visual(script_id: int, visual_id: str, approved: bool = True, _actor
     asset["approved"] = bool(approved)
     row.visual_asset_json = json.dumps(asset)
     db.commit()
+    if approved:
+        _publish_visuals_soon(script_id)                  # an approved visual is final: put it online
     return _visual_summary(spec, card_index, row)
 
 # ==============================================================================
@@ -5479,6 +5661,54 @@ def _shared_data_for(script, outline_raw, cards: list, running_example: str, tit
     return made or ""
 
 
+def _class_data_active(outline) -> list:
+    from agents import example_plan as _ep
+    return _ep.active(outline)
+
+
+def _shared_data_by_example(script, outline_raw, title: str, agendas: list, db: Session) -> None:
+    """One small example dataset for EACH of the class's several examples (see agents/example_plan.py), made from the cards that use that example and only for examples that have a card with
+    code. Stored with the outline, keyed by example; the first one is also kept in the old place so anything that reads the single dataset still works. Made again when the language, an
+    example or the agenda items of that example's cards change."""
+    from agents import class_data, example_plan as ep
+    from agents import script_settings as _ss
+    from agents.reviewer import track_level
+    examples = ep.active(outline_raw)
+    cards = [c for sec in outline_raw.get("sections") or [] for c in sec.get("cards", [])]
+    by = dict(outline_raw.get("shared_data_by") or {})
+    made_for = dict(outline_raw.get("shared_data_for_by") or {})
+    changed = False
+    for e in examples:
+        mine = [c for i, c in enumerate(cards) if ep.resolve(cards, i, examples) == e]
+        coded = [c for c in mine if c.get("has_code")]
+        if not coded:
+            if by.pop(e, None) is not None:
+                made_for.pop(e, None); changed = True
+            continue
+        items = list(dict.fromkeys(str(a) for c in mine for a in (c.get("agenda_items") or []))) or [str(a) for a in agendas or []]
+        now = {"language": _ss.of(script)["language"], "example": e, "agendas": items}
+        if by.get(e) and made_for.get(e) not in (None, now):                     # made for other settings or other agenda items than today's: make it again
+            by.pop(e, None); changed = True
+        if by.get(e):
+            continue
+        text = class_data.make_shared_data(title, items, e, coded, level=track_level(_track_of(script), _program_of(script)), script_id=script.id,
+                                           settings=_script_settings.prompt_block(script, with_example=False))      # this call names its own example: the class-wide list would only confuse it
+        if text:
+            by[e], made_for[e] = text, now
+            changed = True
+    for e in [k for k in by if k not in examples]:
+        by.pop(e, None); made_for.pop(e, None); changed = True
+    if changed:
+        outline_raw["shared_data_by"], outline_raw["shared_data_for_by"] = by, made_for
+        first = next((by[e] for e in examples if by.get(e)), None)
+        if first:
+            outline_raw["shared_data"] = first
+        else:
+            outline_raw.pop("shared_data", None)
+        script.outline_json = json.dumps(outline_raw)
+        db.commit()
+
+
 def _scope_digest(script) -> str:
     """The short scope text reviewers and the Moderator need: what the script must cover, what it may use and what it must not teach."""
     title, agendas, outcomes = _script_scope(script)
@@ -5497,8 +5727,10 @@ def _scope_digest(script) -> str:
     if script.additional_resources:
         lines.append("SME additional resources (use them; do not contradict them): " + script.additional_resources.strip()[:700])
     try:
-        from agents import class_data
-        shared = class_data.of_outline(json.loads(script.outline_json)) if script.outline_json else ""
+        from agents import class_data, example_plan as _epl
+        _ol = json.loads(script.outline_json) if script.outline_json else None
+        shared = class_data.review_block(_ol)
+        lines.extend(_epl.review_lines(_ol))                                       # several examples: a change of example between parts is intended
     except ValueError:
         shared = ""
     if shared:
@@ -5882,7 +6114,7 @@ def _run_review(script_id: int, _actor, db: Session, mode: str = "find", only_ca
             from agents.consistency import judge_consistency
             report(script_id, "Checking that the cards agree with each other")
             try:
-                _shared_now = __import__("agents.class_data", fromlist=["of_outline"]).of_outline(json.loads(script.outline_json)) if script.outline_json else ""
+                _shared_now = __import__("agents.class_data", fromlist=["review_block"]).review_block(json.loads(script.outline_json)) if script.outline_json else ""
             except ValueError:
                 _shared_now = ""
             fresh_cons, cons_problem = judge_consistency(cards_dicts, scope, _shared_now, script_id)      # the whole script, every round: a repaired card can now disagree with another
@@ -6345,7 +6577,7 @@ def _build_script_detail(script_id: int, db: Session):
 
     from agents.timeline import build_timeline
     from agents.rule_checker import spoken_words as _spoken_words
-    from agents.shared_context import word_budget as _word_budget
+    from agents.shared_context import word_budget as _word_budget, word_ceiling as _word_ceiling
     from agents.card_history import counts as _history_counts
     history_counts = _history_counts(db, [c.id for c in script.cards])
     _profile = _script_profile(script)
@@ -6374,6 +6606,7 @@ def _build_script_detail(script_id: int, db: Session):
             target_words=c.target_words,
             pedagogical_phase=c.pedagogical_phase,
             stage_directions=c.stage_directions,
+            learner_faqs=_faq_list(c.learner_faqs),
             content_script=__import__("agents.rule_checker", fromlist=["strip_card_headers"]).strip_card_headers(c.content_script),
             code_snippet=c.code_snippet,
             code_language=c.code_language,
@@ -6382,6 +6615,9 @@ def _build_script_detail(script_id: int, db: Session):
             visual_content=visual_data.get("content") if visual_data else None,
             visual_caption=visual_data.get("caption") if visual_data else None,
             visual_id=visual_data.get("id") if visual_data else None,
+            quiz_public_url=(quiz_data.get("public_url") if isinstance(quiz_data, dict) else None),
+            code_public_url=((json.loads(c.code_run_json) or {}).get("public_url") if getattr(c, "code_run_json", None) else None),
+            visual_public_url=(visual_data.get("public_url") if visual_data and visual_data.get("type") in ("animation", "image") else None),
             visual_srcdoc=(__import__("agents.safe_html", fromlist=["animation_document"]).animation_document(visual_data.get("content"))
                            if visual_data and visual_data.get("type") == "animation"
                            and __import__("agents.safe_html", fromlist=["animation_is_complete"]).animation_is_complete(visual_data.get("content")) else None),
@@ -6400,7 +6636,8 @@ def _build_script_detail(script_id: int, db: Session):
             undo_count=history_counts.get(c.id, {}).get("undo", 0), redo_count=history_counts.get(c.id, {}).get("redo", 0),
             starts_at_sec=clock_by_card[c.card_index]["start_sec"], ends_at_sec=clock_by_card[c.card_index]["end_sec"],
             spoken_words=(_spoken_words(c.content_script) if (c.pedagogical_phase or "").lower() not in ("instructor_note", "instructor note") else None),
-            word_budget=_word_budget(c.duration_mins, _profile)[0], words_max=_word_budget(c.duration_mins, _profile)[1]
+            word_budget=_word_budget(c.duration_mins, _profile, c.pedagogical_phase)[0], words_max=_word_ceiling(c.duration_mins, _profile, c.pedagogical_phase),
+            pace_wpm=__import__("agents.shared_context", fromlist=["x"]).pace_for(_profile, c.pedagogical_phase)
         ))
 
     from agents.time_check import check as _time_check, spoken as _time_spoken
@@ -6408,8 +6645,9 @@ def _build_script_detail(script_id: int, db: Session):
     wpm = float(_DSA["words_per_minute"] if _profile == "dsa" else _LIM["words_per_minute"])
     planned_n = _planned_cards(script)
     spoken_total = sum(c_.spoken_words or 0 for c_ in cards_out)
+    spoken_minutes = sum((c_.spoken_words or 0) / float(c_.pace_wpm or wpm) for c_ in cards_out)        # each card at its own pace: a DSA welcome, agenda and quiz are said at the usual pace
     time_info = {"planned": _time_check(sum(float(c_.duration_mins or 0) for c_ in cards_out), float(script.duration_minutes), "script") if cards_out else None,
-                 "spoken": _time_spoken(spoken_total, wpm, float(script.duration_minutes), len(cards_out), planned_n) if cards_out else None}
+                 "spoken": _time_spoken(spoken_total, wpm, float(script.duration_minutes), len(cards_out), planned_n, minutes=spoken_minutes, slack=0.25 if _profile == "dsa" else 0.0) if cards_out else None}
     if time_info["planned"] and planned_n is not None and len(cards_out) < planned_n:
         time_info["planned"] = None                                  # only some cards are written: the whole class cannot be judged yet
     return ScriptDetailResponse(
@@ -6553,6 +6791,8 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         minutes_done = _apply_card_minutes(db, db.query(Script).filter(Script.id == script_id).first(), card, float(payload.duration_mins), rebalance=False)          # only this card changes; the page says how far the class is now from its length
     if payload.stage_directions is not None:
         card.stage_directions = payload.stage_directions
+    if payload.learner_faqs is not None:
+        card.learner_faqs = _faqs_dump(payload.learner_faqs)
     if payload.content_script is not None:
         from agents.rule_checker import strip_card_headers
         _words_before = len(_spoken_words(card.content_script or ""))
@@ -6567,12 +6807,12 @@ def update_script_card(script_id: int, card_id: int, payload: CardUpdateRequest,
         _agenda_choice_after_change(db, script_id, card)           # the agenda card's own list: minutes off, items removed or added
     if payload.is_approved is not None:
         card.is_approved = payload.is_approved
-    elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.code_snippet, payload.code_language)):
+    elif any(v is not None for v in (payload.title, payload.content_script, payload.stage_directions, payload.learner_faqs, payload.code_snippet, payload.code_language)):
         card.is_approved = False                          # the words or code changed, so the card's own approval is taken back, as every other change to a card does
     if code_changed and (card.code_snippet or "").strip():
         _run_card_code(card)
 
-    if any(v is not None for v in (payload.title, payload.duration_mins, payload.pedagogical_phase, payload.stage_directions, payload.content_script, payload.code_snippet, payload.code_language)):
+    if any(v is not None for v in (payload.title, payload.duration_mins, payload.pedagogical_phase, payload.stage_directions, payload.learner_faqs, payload.content_script, payload.code_snippet, payload.code_language)):
         _reopen_if_approved(db, script_id, _actor)          # approving a card is not a change to the script; editing it is
     db.commit()
     db.refresh(card)
@@ -6981,6 +7221,7 @@ def add_card_visual(script_id: int, card_index: int, payload: CardVisualAddReque
     from agents.card_markers import ensure_visual_marker
     row.content_script = ensure_visual_marker(row.content_script or "", vid)                  # the text says where the picture is shown
     db.commit()
+    _publish_visuals_soon(script_id)
     summary = _visual_summary(spec_, ci, row)
     if asset.get("source") == "placeholder":
         summary["warning"] = asset.get("note") or "A placeholder was used because the generator could not answer."
@@ -7006,6 +7247,8 @@ def approve_quiz(script_id: int, card_index: int, approved: bool = True, _actor:
         quiz["approved"] = True
     card.quiz_json = json.dumps(quiz)
     db.commit()
+    if approved:
+        _publish_visuals_soon(script_id)                   # an approved quiz is final: put it online
     return {"card_index": card_index, "quiz": quiz, "approved": bool(approved)}
 
 
@@ -7046,7 +7289,20 @@ def _chat_context(db: Session, script: Script, card: ScriptCard) -> str:
     if script.revision_note and script.revision_by != "Approval withdrawn":
         lines.append(f"The Module Owner asked for these changes to the script; respect them: {script.revision_note.strip()[:800]}")
     lines.append("Stay consistent with the other cards: keep the same running example, use the same terms, and do not repeat what the previous card already said.")
-    lines += [f"The SME's script setting: {x}" for x in _script_settings.lines(script)]                  # the language, quiz types, example and style the SME chose
+    _own_ex = None
+    try:
+        from agents import example_plan as _epc
+        _olc = json.loads(script.outline_json) if script.outline_json else None
+        _exs = _epc.active(_olc)
+        if _exs:                                                                                           # several examples: this card keeps its own, whatever the class-wide list says
+            _specs_c = [c_ for sec_ in (_olc.get("sections") or []) for c_ in sec_.get("cards", [])]
+            _own_ex = _epc.resolve(_specs_c, card.card_index - 1, _exs)
+    except ValueError:
+        _exs = []
+    lines += [f"The SME's script setting: {x}" for x in _script_settings.lines(script, with_example=not _exs)]                  # the language, quiz types, example and style the SME chose
+    if _exs:
+        lines.append(f'The SME named several running examples and each part of the class uses one. This card uses "{_own_ex}"; keep it, with its own names and data, and do not switch to another example.'
+                     if _own_ex else "The SME named several running examples, one per part of the class. This card needs none: do not add one.")
     if _card_own_note(card):
         lines.append(_card_own_note(card))
     try:
@@ -7134,7 +7390,7 @@ def _spoken_words(text: str) -> list:
 def _follow_text_with_time(db: Session, script, card, words_before: Optional[int] = None) -> Optional[dict]:
     """A card's minutes follow its words. When the text no longer fits the card's time (much shorter or much longer than that time holds), the card takes the time its words need,
     held inside the range for its type. Small edits change nothing. The other cards are NOT touched: the class may now be over or under its length, and the time check says by how much."""
-    from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
+    from agents.shared_context import DSA_LIMITS, LIMITS, TEACHING_CARD_TYPES, min_words, word_budget, word_ceiling
     kind = str(card.pedagogical_phase or "").lower().replace(" ", "_")
     if kind not in set(TEACHING_CARD_TYPES):
         return None
@@ -7142,7 +7398,7 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
     from agents.rule_checker import spoken_text as _spoken_text
     words = len(_spoken_text(card.content_script or "").split())
     cur = float(card.duration_mins or 0)
-    if not words or not cur or min_words(cur, profile) <= words <= word_budget(cur, profile)[1]:
+    if not words or not cur or min_words(cur, profile, kind) <= words <= word_ceiling(cur, profile, kind):
         return None
     if words_before and abs(words - words_before) / words_before < 0.10:       # a small edit never moves the card's time, even when the card already sat outside its range
         return None
@@ -7153,7 +7409,7 @@ def _follow_text_with_time(db: Session, script, card, words_before: Optional[int
         return None
     from agents.card_history import note_minutes
     note_minutes(db, card, cur)
-    card.duration_mins, card.target_words = new, word_budget(new, profile)[0]
+    card.duration_mins, card.target_words = new, word_budget(new, profile, kind)[0]
     try:
         outline = json.loads(script.outline_json) if script.outline_json else None
     except ValueError:
@@ -7361,7 +7617,7 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
     """Give a written card the time the SME chose: held inside the range for its type, the other cards take up the difference (teaching and quiz cards first, then the opening
     cards) so the class still adds up to its length, and the outline's planned times follow. Returns what happened: the minutes the card got, whether the request had to be limited,
     and the words that now fit its time."""
-    from agents.shared_context import LIMITS, TEACHING_CARD_TYPES, min_words, word_budget
+    from agents.shared_context import LIMITS, TEACHING_CARD_TYPES, min_words, word_budget, word_ceiling
     profile = _script_profile(script)
     rows = db.query(ScriptCard).filter(ScriptCard.script_id == script.id).order_by(ScriptCard.card_index).all()
     try:                                                              # with a plan, the plan is rebalanced (it has every card, written or not) and the written cards follow it
@@ -7391,8 +7647,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
         words = len(_spoken(card.content_script or "").split())
         k_ = str(card.pedagogical_phase or "").lower().replace(" ", "_")
         lo_, hi_ = (LIMITS["teaching_card_minutes"] if k_ in set(TEACHING_CARD_TYPES) else LIMITS["quiz_card_minutes"] if k_ == "quiz" else LIMITS["note_card_minutes"])
-        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
-                "words_wanted": word_budget(got, profile)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
+        return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo_, hi_), "words": words, "fits": min_words(got, profile, card.pedagogical_phase) <= words <= word_ceiling(got, profile, card.pedagogical_phase),
+                "words_wanted": word_budget(got, profile, card.pedagogical_phase)[0], "total": round(sum(c["duration_sec"] for c in planned) / 60.0, 1), "shifted": shifted}
 
     def kind(r):
         k = str(r.pedagogical_phase or "").lower().replace(" ", "_")
@@ -7431,8 +7687,8 @@ def _apply_card_minutes(db: Session, script, card, minutes: float, rebalance: bo
     _refresh_agenda_card(db, script)
     from agents.rule_checker import spoken_text
     words = len(spoken_text(card.content_script or "").split())
-    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got, profile) <= words <= word_budget(got, profile)[1],
-            "words_wanted": word_budget(got, profile)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
+    return {"minutes": got, "limited": abs(got - minutes) > 0.05, "range": (lo, hi), "words": words, "fits": min_words(got, profile, card.pedagogical_phase) <= words <= word_ceiling(got, profile, card.pedagogical_phase),
+            "words_wanted": word_budget(got, profile, card.pedagogical_phase)[0], "total": round(sum(float(r.duration_mins or 0) for r in rows), 1)}
 
 
 @app.post("/api/scripts/{script_id}/chat-assist")
@@ -7609,8 +7865,11 @@ def _chat_problems(script, card, text: str) -> list:
     probe = {"card_index": card.card_index, "card_type": (card.pedagogical_phase or "").lower().replace(" ", "_"), "pedagogical_phase": card.pedagogical_phase,
              "title": card.title, "duration_mins": card.duration_mins or 5, "content_script": text}
     found = [f for f in rc.check_script_craft([probe]) if f.get("rule") in ("R14", "K5", "R1")]
-    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and not re.search(r"(?i)welcome back", text or ""):
+    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and not re.search(r"(?i)welcome back", text or "") and _script_profile(script) != "dsa":      # a DSA welcome follows the blueprint (a bridge from the last class or a fresh start), not "welcome back"
         found.append({"problem": "The learners are already in the program, but the welcome does not welcome them back."})
+    if (card.pedagogical_phase or "").lower() == "welcome" and not _program_opening(script) and _script_profile(script) == "dsa":
+        from agents import blueprint as _bp
+        found += [{"problem": p} for p in _bp.wording_problems(text)]               # the DSA welcome's wording rules: no length on a pause, an analogy says where it stops
     return [f["problem"] + (f' ("{f["quote"][:80]}")' if f.get("quote") else "") for f in found][:6]
 
 
@@ -7998,7 +8257,8 @@ def export_script_markdown(script_id: int, _actor: User = Depends(script_guard(F
                 elif vis.get("type") == "image":
                     visual_md = f"![{vis.get('caption')}]({vis.get('content')})\n*{vis.get('caption')}*\n"
                 elif vis.get("type") == "animation":
-                    visual_md = f"*[Interactive animation: {vis.get('caption') or 'see the script page'}. It plays in the web page version of this script (Download, Web page).]*\n"
+                    where = f"Play it here: [{vis['public_url']}]({vis['public_url']})" if vis.get("public_url") else "No public link yet: approve the animation in the tool to get one. It plays in the Web page download."
+                    visual_md = f"*Interactive animation: {vis.get('caption') or 'see the script page'}. {where}*\n"
             except Exception:
                 pass
 
@@ -8014,6 +8274,8 @@ def export_script_markdown(script_id: int, _actor: User = Depends(script_guard(F
                         code_md += f"**{label}:**\n```text\n{shown[:2000]}\n```\n"
                     elif run.get("reason"):
                         code_md += f"*{label}: {run['reason']}*\n"
+                    if run.get("public_url"):
+                        code_md += f"*Code walkthrough, step by step: [{run['public_url']}]({run['public_url']})*\n"
                 except ValueError:
                     pass
 
@@ -8022,10 +8284,16 @@ def export_script_markdown(script_id: int, _actor: User = Depends(script_guard(F
         if c.quiz_json:
             try:
                 from agents.quiz_format import quiz_markdown
-                quiz_md = quiz_markdown(json.loads(c.quiz_json))
+                _q = json.loads(c.quiz_json)
+                quiz_md = quiz_markdown(_q)
+                if isinstance(_q, dict) and _q.get("public_url"):
+                    quiz_md += f"\n*Quiz page, learners can try it: [{_q['public_url']}]({_q['public_url']})*\n"
             except Exception:
                 pass
         md_lines.append(f"### Spoken Script:\n{_markdown_with_blocks(c.content_script, visual_md, code_md, quiz_md)}\n")
+        if c.learner_faqs:
+            from agents.learner_faqs import markdown as _faq_md
+            md_lines.append(_faq_md(c.learner_faqs))
 
         md_lines.append("\n---\n")
 
@@ -8047,13 +8315,18 @@ def export_script_html(script_id: int, print: bool = False, _actor: User = Depen
         pass
     if trace_js:                                                   # a saved copy has no server beside it, so the code-trace script travels inside the page
         page = page.replace('<script src="/code_trace.js?v=2.0"></script>', "<script>" + trace_js.replace("</script", "<\\/script") + "</script>", 1)
+    try:                                                           # and so does the script that opens a diagram, an animation or a walkthrough in a new tab
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "visual_tools.js"), encoding="utf-8") as fh:
+            page = page.replace('<script src="/visual_tools.js?v=1.1"></script>', "<script>" + fh.read().replace("</script", "<\\/script") + "</script>", 1)
+    except OSError:
+        pass
     if print:
         light = ("<style>:root{--bg-main:#ffffff;--bg-card:#ffffff;--bg-card-subtle:#f8fafc;--border:#e2e8f0;--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b}"
                  ".top-navbar,.nav-actions,.copy-btn,.fs-banner{display:none !important}body{padding-bottom:0}"
                  ".card-section{page-break-inside:auto;box-shadow:none}.visual-wrap,.code-box,.quiz2{page-break-inside:avoid}"
                  ".card-body,.card-body *,.dialogue-p,.card-para,.card-heading,.card-title,.doc-title,.stage-cue-box p{color:#0f172a !important}"
-                 ".stage-cue-box{background:#fff !important;border:1px solid #bbb !important}.cue-label{color:#444 !important}.stage-cue{color:#444}"
-                 ".card-link,.setup2-link,.quiz2-label,.breadcrumb{color:#111 !important}.card-link{text-decoration:underline}"
+                 ".faq-box,.faq-box li{color:#0f172a !important;background:#fff !important}.stage-cue-box{background:#fff !important;border:1px solid #bbb !important}.cue-label{color:#444 !important}.stage-cue{color:#444}"
+                 "pre,pre code{background:#f1f5f9 !important;color:#0f172a !important;white-space:pre-wrap}.code-trace,.quiz-linked .quiz2{display:none !important}.card-link,.setup2-link,.quiz2-label,.breadcrumb{color:#111 !important}.card-link{text-decoration:underline}"
                  ".card-callout,.callout-mistake,.callout-remember,.callout-realworld,.callout-predict{border-left:3px solid #888 !important;background:#fff !important}.callout-label{color:#111 !important}"
                  ".quiz2,.setup2-item,.visual-wrap,.code-box{background:#fff !important}.quiz2:not(.hide-answers) .quiz2-opt.right{background:#fff !important;border-color:#444 !important}"
                  ".quiz2-expl{border-left-color:#888 !important;background:#fff !important}.quiz2-letter,.quiz2-tag,.setup2-chip,.setup2-chip.ok,.setup2-chip.ver{background:#e5e5e5 !important;color:#111 !important}"
@@ -8125,6 +8398,9 @@ def share_script_to_hackmd(script_id: int, payload_body: dict = Body(default={})
                 except Exception:
                     pass
             md_lines.append(_markdown_with_blocks(c.content_script, visual_md, code_md, quiz_md) + "\n")
+            if c.learner_faqs:
+                from agents.learner_faqs import markdown as _faq_md
+                md_lines.append(_faq_md(c.learner_faqs))
 
             md_lines.append("\n---\n")
 
@@ -8311,6 +8587,12 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             </div>
             '''
 
+        # The instructor-only "If a learner asks" list: shown beside the card, never part of the spoken text
+        faq_html = ""
+        if getattr(c, "learner_faqs", None):
+            faq_html = ('<div class="faq-box"><span class="cue-label">IF A LEARNER ASKS (instructor only, not read aloud)</span><ul>'
+                        + "".join(f'<li><strong>{esc(f.get("question"))}</strong> {esc(f.get("answer"))}</li>' for f in c.learner_faqs) + '</ul></div>')
+
         # Code snippet, and what happened when it was run
         code_html = ""
         if c.code_snippet:
@@ -8340,16 +8622,31 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             '''
 
         # Visuals: diagrams are escaped text, animations run only inside a sandboxed frame, pictures are plain <img>
-        vis_html = visual_html(c.visual_type, c.visual_content, c.visual_caption or "Conceptual Diagram", frame_id=str(c.card_index))
+        vis_html = visual_html(c.visual_type, c.visual_content, c.visual_caption or "Conceptual Diagram", frame_id=str(c.card_index), public_url=getattr(c, "visual_public_url", None))
+        _pub = getattr(c, "visual_public_url", None)
+        if vis_html and _pub and str(_pub).startswith("https://"):
+            vis_html += f'<div class="visual-caption screen-only"><a class="card-link" href="{esc(_pub)}" target="_blank" rel="noopener noreferrer">Open the published {"animation" if c.visual_type == "animation" else "picture"} in a new tab</a></div>'
 
         placed_vis = placed_code = False
         if vis_html and "@@VISUAL@@" in paras_html:
             paras_html, placed_vis = re.sub(r"<p[^>]*>\s*@@VISUAL@@\s*</p>", lambda m: vis_html, paras_html, count=1), True
+        if code_html and getattr(c, "code_public_url", None) and str(c.code_public_url).startswith("https://"):
+            code_html += (f'<div class="visual-caption"><a class="card-link" href="{esc(c.code_public_url)}" target="_blank" rel="noopener noreferrer">'
+                          f'Open the code walkthrough as its own page: {esc(c.code_public_url)}</a></div>')
         if code_html and "@@CODE@@" in paras_html:
             paras_html, placed_code = re.sub(r"<p[^>]*>\s*@@CODE@@\s*</p>", lambda m: code_html, paras_html, count=1), True
         # Quiz: the same view as the script page (options A to D, the right one marked, why each wrong one is wrong)
         from agents.quiz_format import quiz_html
         quiz_html_out = quiz_html(c.quiz) if c.quiz and isinstance(c.quiz, dict) else ""
+
+        def _page_link(url, label):
+            return (f'<div class="visual-caption"><a class="card-link" href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(label)}</a></div>'
+                    if url and str(url).startswith("https://") else "")
+        _qurl = c.quiz.get("public_url") if isinstance(c.quiz, dict) else None
+        if _qurl and str(_qurl).startswith("https://") and quiz_html_out:
+            quiz_html_out = f'<div class="quiz-linked">{quiz_html_out}{_page_link(_qurl, f"Open the quiz as its own page: {_qurl}")}</div>'
+        else:
+            quiz_html_out += _page_link(_qurl, f"Open the quiz as its own page: {_qurl}")
         placed_quiz = False
         if quiz_html_out and "@@QUIZ@@" in paras_html:
             paras_html, placed_quiz = re.sub(r"<p[^>]*>\s*@@QUIZ@@\s*</p>", lambda m: quiz_html_out, paras_html, count=1), True
@@ -8397,6 +8694,7 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             {"" if placed_vis else vis_html}
             {"" if placed_code else code_html}
             {"" if placed_quiz else quiz_html_out}
+            {faq_html}
             {sources_html}
         </article>
         ''')
@@ -8666,6 +8964,15 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
             padding: 12px 16px;
             margin-bottom: 18px;
         }}
+        .faq-box {{
+            background: rgba(168, 85, 247, 0.06);
+            border: 1px dashed var(--purple);
+            border-radius: 8px;
+            padding: 12px 16px;
+            margin: 18px 0;
+        }}
+        .faq-box ul {{ margin: 6px 0 0 18px; padding: 0; font-size: 0.9rem; color: #e2e8f0; }}
+        .faq-box li {{ margin: 5px 0; }}
         .cue-label {{
             font-size: 0.72rem;
             font-weight: 700;
@@ -8829,7 +9136,11 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
         }}
         .sources-box a:hover {{ text-decoration: underline; }}
 
+        .anim-print {{ display: none; }}
         @media print {{
+            .animation-frame, .vt-open, .screen-only, .code-trace, .quiz-linked .quiz2 {{ display: none !important; }}
+            pre, pre code {{ background: #f1f5f9 !important; color: #0f172a !important; white-space: pre-wrap; }}
+            .anim-print {{ display: block !important; padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 8px; color: #111; background: #fff; word-break: break-all; }}
             body {{ background: white; color: black; }}
             .top-navbar, .nav-actions, .copy-btn {{ display: none !important; }}
             .card-section {{ background: white; color: black; border: 1px solid #ccc; box-shadow: none; page-break-inside: avoid; }}
@@ -8892,8 +9203,10 @@ def _render_shared_script_html(detail: ScriptDetailResponse) -> str:
     </main>
 
     <script src="/code_trace.js?v=2.0"></script>
+    <script src="/visual_tools.js?v=1.1"></script>
     <script>
         if (window.initCodeTrace) initCodeTrace(document);
+        if (window.initVisualTools) initVisualTools(document);
         // Each animation runs in its own sandboxed frame and reports its height, so it is shown whole.
         window.addEventListener('message', function(ev) {{
             if (!ev.data || ev.data.type !== 'scaler-animation-height') return;

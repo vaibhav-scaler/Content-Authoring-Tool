@@ -8,7 +8,7 @@ with the card and shown under the code: whether it ran, what it printed, and how
 IMPORTANT: this is a safeguard against mistakes, not a security boundary. Code written by a model is untrusted. For a
 production deployment run this module's work in a container with no network (set CODE_RUN=off to switch it off here).
 
-Languages: Python (always), JavaScript (when Node is installed), Java (when a JDK is installed), SQL (with SQLite, only
+Languages: Python, JavaScript, TypeScript, Java, C, C++, Go, Rust, Kotlin, Scala, Ruby, PHP, R, Bash (each when its tool is installed; the Dockerfile installs them), SQL (with SQLite, only
 for snippets that create their own tables). Anything else, or a language that is not installed, comes back as "skipped"
 with the reason. It is never reported as passed.
 
@@ -86,6 +86,10 @@ finally:
 LANGUAGE_ALIASES = {
     "py": "python", "python3": "python", "python": "python",
     "js": "javascript", "node": "javascript", "javascript": "javascript",
+    "c": "c", "c++": "cpp", "cpp": "cpp", "cxx": "cpp", "typescript": "typescript", "ts": "typescript", "go": "go", "golang": "go",
+    "rust": "rust", "rs": "rust", "kotlin": "kotlin", "kt": "kotlin", "ruby": "ruby", "rb": "ruby", "php": "php", "r": "r",
+    "scala": "scala", "bash": "bash", "shell": "bash", "sh": "bash", "bash / shell": "bash", "c#": "csharp", "csharp": "csharp",
+    "swift": "swift", "dart": "dart",
     "java": "java", "sql": "sql", "mysql": "sql", "postgresql": "sql", "sqlite": "sql", "bigquery": "sql",
 }
 
@@ -643,6 +647,71 @@ def _run_sql(code: str, expected_error: Optional[str]) -> Dict[str, Any]:
 
 
 RUNNERS = {"python": _run_python, "javascript": _run_javascript, "java": _run_java, "sql": _run_sql}
+
+
+# ---- the other languages: one table. (file name, compile command or None, run command, the program that must exist, needs the roomier limits of a JVM)
+_COMPILED = {
+    "c":          ("main.c",   ["gcc", "-O0", "-w", "-o", "prog", "main.c", "-lm"], ["./prog"], "gcc", False),
+    "cpp":        ("main.cpp", ["g++", "-O0", "-w", "-std=c++17", "-o", "prog", "main.cpp"], ["./prog"], "g++", False),
+    "go":         ("main.go",  ["go", "build", "-o", "prog", "main.go"], ["./prog"], "go", True),
+    "rust":       ("main.rs",  ["rustc", "-C", "opt-level=0", "-o", "prog", "main.rs"], ["./prog"], "rustc", True),
+    "kotlin":     ("main.kt",  ["kotlinc", "main.kt", "-include-runtime", "-d", "main.jar"], ["java", "-jar", "main.jar"], "kotlinc", True),
+    "scala":      ("main.scala", ["scalac", "main.scala"], ["scala", "Main"], "scalac", True),
+    "swift":      ("main.swift", ["swiftc", "-o", "prog", "main.swift"], ["./prog"], "swiftc", True),
+    "csharp":     ("Program.cs", None, ["dotnet", "script", "Program.cs"], "dotnet", True),
+}
+_INTERPRETED = {
+    "typescript": ("main.ts", ["node", "--experimental-strip-types", "--no-warnings", "main.ts"], "node"),
+    "ruby":       ("main.rb", ["ruby", "main.rb"], "ruby"),
+    "php":        ("main.php", ["php", "main.php"], "php"),
+    "r":          ("main.R", ["Rscript", "main.R"], "Rscript"),
+    "bash":       ("main.sh", ["bash", "main.sh"], "bash"),
+    "dart":       ("main.dart", ["dart", "run", "main.dart"], "dart"),
+}
+_NAMES = {"cpp": "C++", "csharp": "C#", "javascript": "JavaScript", "typescript": "TypeScript", "php": "PHP", "r": "R"}
+
+
+def _run_other(lang: str, code: str, expected_error: Optional[str]) -> Dict[str, Any]:
+    """Compile (when the language needs it) and run, with the same limits and the same judging as the others. A tool this server does not have is "skipped"
+    with a plain reason, never "failed" and never "passed"."""
+    name = _NAMES.get(lang, lang.capitalize())
+    if lang in _COMPILED:
+        fname, compile_cmd, run_cmd, tool, roomy = _COMPILED[lang]
+    else:
+        fname, run_cmd, tool = _INTERPRETED[lang]; compile_cmd, roomy = None, False
+    full = lambda cmd: [shutil.which(cmd[0]) or cmd[0]] + cmd[1:] if not cmd[0].startswith(".") else cmd      # the run uses a stripped PATH, so name the program in full
+    if compile_cmd:
+        compile_cmd = full(compile_cmd)
+    run_cmd = full(run_cmd)
+    if not shutil.which(tool):
+        return _result(lang, "skipped", reason=f"This server has no {name} tool ({tool}), so the {name} code was not checked. It is not marked as passed.")
+    if lang == "scala" and not re.search(r"\bobject\s+Main\b", code):         # a few statements: wrap them
+        code = "object Main extends App {\n" + code + "\n}\n"
+    if lang == "kotlin" and not re.search(r"\bfun\s+main\b", code):
+        code = "fun main() {\n" + code + "\n}\n"
+    if lang == "go" and not re.search(r"\bpackage\s+main\b", code):
+        code = "package main\n" + code
+    with tempfile.TemporaryDirectory(prefix="run_") as wd:
+        with open(os.path.join(wd, fname), "w", encoding="utf-8") as f:
+            f.write(code)
+        if compile_cmd:
+            built = _exec(compile_cmd, wd, _timeout() * 4, jvm=roomy)
+            if built.get("started") and built.get("code") not in (0, None) and not built.get("timed_out"):
+                msg = (built["stderr"].strip() or built.get("stdout", "").strip() or "the compiler stopped without a message")
+                first = (msg.splitlines() or [msg])[0]
+                if expected_error and expected_error.lower() in msg.lower():
+                    return _result(lang, "passed", reason=f"It failed to compile with {expected_error}, as the card intends.", stderr=built["stderr"],
+                                   exit_code=built["code"], seconds=built["seconds"], runner=tool, expected_error=expected_error)
+                return _result(lang, "failed", reason=first[:240], stderr=built["stderr"] or built.get("stdout", ""), exit_code=built["code"],
+                               seconds=built["seconds"], runner=tool, expected_error=expected_error)
+            if not built.get("started"):
+                return _judge(lang, built, expected_error, tool)
+        run = _exec(run_cmd, wd, _timeout() * (3 if roomy else 1), jvm=roomy)
+    return _judge(lang, run, expected_error, tool)
+
+
+for _l in list(_COMPILED) + list(_INTERPRETED):
+    RUNNERS[_l] = (lambda code, expected, _l=_l: _run_other(_l, code, expected))
 
 
 def run_code(code: Optional[str], language: Optional[str] = None, expected_error: Optional[str] = None) -> Dict[str, Any]:

@@ -329,14 +329,14 @@ function setupEventListeners() {
 
   // Sliders: each has a two-colour bar that shows the split, so what is chosen is clear at a glance
   const splitControls = [
-    { slider: "mixSlider", val: "mixVal", bar: "mixBar", err: "mixError", a: "Beginner", b: "Advanced", flip: true, short: (v) => `${v}% beginner` },
-    { slider: "codeRatioSlider", val: "codeRatioVal", bar: "codeBar", err: "codeError", a: "Code", b: "Theory", short: (v) => `${v}% of cards` },
+    { slider: "mixSlider", val: "mixVal", bar: "mixBar", err: "mixError", a: "Beginner", b: "Advanced", short: (v) => `${v}% beginner, ${100 - v}% advanced` },
+    { slider: "codeRatioSlider", val: "codeRatioVal", bar: "codeBar", err: "codeError", a: "Code", b: "Theory", short: (v) => `${v}% code, ${100 - v}% theory` },
   ];
   const refreshSplit = (c) => {
     const sl = document.getElementById(c.slider), bar = document.getElementById(c.bar), val = document.getElementById(c.val);
     if (!sl || !bar || !val) return;
     const unset = sl.classList.contains("gen-unset"), raw = parseInt(sl.value);
-    const v = c.flip ? 100 - raw : raw;                      // the difficulty slider is set from the Advanced end; the left segment is always the Beginner share
+    const v = raw;                                           // the thumb and the divider are in the same place: the left segment is the share the slider counts (Beginner, Code), so moving right always grows it
     bar.classList.toggle("unset", unset);
     const [ba, bb] = bar.children;
     ba.style.width = unset ? "100%" : v + "%"; bb.style.width = unset ? "0%" : (100 - v) + "%";
@@ -1616,7 +1616,7 @@ window.openClassInputsPanel = async function () {
     document.getElementById("learningOutcomesInput").value = d.learning_outcomes || "";
     const dur = document.getElementById("durationSelect"); dur.value = String(d.duration_minutes); dur.dispatchEvent(new Event("change"));
     const mix = document.getElementById("mixSlider"), code = document.getElementById("codeRatioSlider");
-    mix.value = 100 - d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
+    mix.value = d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
     code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
     document.getElementById("referenceUrls").value = d.reference_urls || "";
     document.getElementById("apiDocs").value = d.api_docs || "";
@@ -2115,7 +2115,7 @@ window.smeReviseScript = async function (id) {
     document.getElementById("learningOutcomesInput").value = d.learning_outcomes || document.getElementById("learningOutcomesInput").value;
     const dur = document.getElementById("durationSelect"); dur.value = String(d.duration_minutes); dur.dispatchEvent(new Event("change"));
     const mix = document.getElementById("mixSlider"), code = document.getElementById("codeRatioSlider");
-    mix.value = 100 - d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
+    mix.value = d.content_mix_beginner; mix.dispatchEvent(new Event("input"));
     code.value = d.code_ratio; code.dispatchEvent(new Event("input"));
     document.getElementById("referenceUrls").value = d.reference_urls || "";
     document.getElementById("apiDocs").value = d.api_docs || "";
@@ -2754,7 +2754,7 @@ async function onInitScript() {
   const rawAgendas = document.getElementById("classAgendasInput")?.value.trim() || "";
   const customAgendas = rawAgendas ? rawAgendas.split("\n").map(s => s.trim()).filter(Boolean) : null;
 
-  const mixBeg = 100 - parseInt(document.getElementById("mixSlider").value);     // the slider counts the Advanced share; the script stores the Beginner share
+  const mixBeg = parseInt(document.getElementById("mixSlider").value);     // the slider counts the Beginner share, the same as the script stores
   const codeRatio = parseInt(document.getElementById("codeRatioSlider").value);
   const directives = document.getElementById("additionalDirectives")?.value || "";
   const apiDocs = document.getElementById("apiDocs")?.value || "";
@@ -2969,7 +2969,8 @@ function renderOutlineGate(outlineData) {
   const visualCards = Array.isArray(outlineData.visual_cards) ? outlineData.visual_cards : [];
   const cardIdByIndex = {};
   let runningIndex = 1;
-  (outlineData.sections || []).forEach(sec => (sec.cards || []).forEach(card => { cardIdByIndex[runningIndex++] = card.card_id; }));
+  const exampleByIndex = {};                                                   // several running examples: the one each card uses (see agents/example_plan.py)
+  (outlineData.sections || []).forEach(sec => (sec.cards || []).forEach(card => { exampleByIndex[runningIndex] = card.example || ""; cardIdByIndex[runningIndex++] = card.card_id; }));
   const KIND_LABEL = { diagram: "Diagram", animation: "Animation", image: "Image" };
 
   // The top of the outline shows only what the author must act on: the AI-draft notice (in the page), whether the agenda overlaps other classes of the module,
@@ -3006,6 +3007,17 @@ function renderOutlineGate(outlineData) {
     : `<div class="ol-overlap-head ok">No overlap found with the classes before or after this one.</div>`;
   if (flags.length) grid.parentNode.insertBefore(ob, grid);                     // no overlap shows nothing
 
+  grid.parentNode.querySelector(".ol-examples-note")?.remove();
+  if ((outlineData.examples || []).length >= 2) {                                // say how the examples were spread, and which could not be used
+    const used = outlineData.examples.filter(e => !(outlineData.examples_unused || []).includes(e));
+    const note = document.createElement("div");
+    note.className = "ol-examples-note";
+    note.innerHTML = `<strong>Examples:</strong> each part of the class uses one, in this order: ${used.map(escapeHtml).join(" &rarr; ")}.`
+      + ((outlineData.examples_unused || []).length ? ` Not used, because the class has too few teaching parts: ${outlineData.examples_unused.map(escapeHtml).join(", ")}.` : "")
+      ;
+    grid.parentNode.insertBefore(note, grid);
+  }
+
   // Render cards with Edit and Chat buttons on each card
   outlineData.cards.forEach((c) => {
     const mine = visualCards.filter(v => v.parent_card_id && v.parent_card_id === cardIdByIndex[c.card_index]);
@@ -3022,6 +3034,7 @@ function renderOutlineGate(outlineData) {
         </div>
         <div class="outline-card-title">${escapeHtml(c.title)}</div>
         ${/^(welcome|instructor[_ ]note)$/i.test(String(c.pedagogical_phase || "")) ? "" : `<div class="outline-card-desc outline-card-desc-clamp" id="outlineCardDesc_${c.card_index}" title="${escapeHtml(c.key_concept || "")}">${escapeHtml(c.key_concept || c.pedagogical_phase)}</div>`}
+        ${exampleByIndex[c.card_index] ? `<div class="outline-card-example" id="outlineCardExample_${c.card_index}">Example: ${escapeHtml(exampleByIndex[c.card_index])}</div>` : ""}
         ${c.description ? `<div class="outline-card-purpose" id="outlineCardPurpose_${c.card_index}"><span class="outline-card-purpose-label">What this card is for</span>${escapeHtml(c.description)}</div>` : ""}
         ${(outlineData.language_stale || {})[String(c.card_index)] ? (() => { const st = outlineData.language_stale[String(c.card_index)]; return `<div class="outline-lang-stale" id="outlineLangStale_${c.card_index}"><span>This card's code is ${escapeHtml(st.language)}, but ${escapeHtml(st.parts.map(x => x === "plan note" ? "its plan note" : "the prompt of " + x).join(" and "))} still ${st.parts.length > 1 ? "name" : "names"} another language.</span> <button type="button" class="btn btn-secondary" onclick="updatePlanLanguage(${c.card_index}, this)">Update for ${escapeHtml(st.language)}</button></div>`; })() : ""}
         <div class="outline-card-bottom">
@@ -3582,7 +3595,7 @@ async function openScriptSettings() {
     <div class="ss-grid">${sel("ssLang", "Programming language", opts.languages, cur.language, "Choose a programming language")}${sel("ssStyle", "Explanation style", opts.styles, cur.style, "Choose an explanation style")}</div>
     <div class="ss-field"><span>Quiz types</span><div class="ss-checks">${opts.quiz_types.map(([k, v]) => `<label><input type="checkbox" name="ssQuizType" value="${k}"${(cur.quiz_types || []).includes(k) ? " checked" : ""}> ${escapeHtml(v)}</label>`).join("")}</div></div>
     <div class="ss-field"><span>Quiz placement</span><div class="ss-checks">${opts.placements.map(([k, v]) => `<label><input type="radio" name="ssPlacement" value="${k}"${cur.placement === k ? " checked" : ""}> ${escapeHtml(v)}</label>`).join("")}</div></div>
-    <label class="ss-field"><span>Running example</span><input id="ssExample" type="text" maxlength="400" value="${escapeHtml(cur.example || "")}" placeholder="For example: an ATM receipt"></label>
+    <label class="ss-field"><span>Running example</span><input id="ssExample" type="text" maxlength="400" value="${escapeHtml(cur.example || "")}" placeholder="For example: an ATM receipt"><small class="ss-hint">One or more. Separate several with commas. With several, each part of the class uses one of them.</small></label>
     <div id="ssError" style="color:#b91c1c;font-size:0.88rem;min-height:1.2em;"></div>
     <div class="ask-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="ok">Save settings</button></div></div>`;
   document.body.appendChild(wrap);
@@ -4289,7 +4302,7 @@ function formatQuiz(q, cardIndex) {
   const expl = v.explanation ? `<div class="quiz2-ans quiz2-expl"><b>Why ${escapeHtml(v.answerLetter || "this")} is right:</b> ${escapeHtml(v.explanation)}</div>` : "";
   return `<div class="quiz2"><div class="quiz2-head"><span class="quiz2-label">Quiz</span><span class="quiz2-actions">${actions}` +
          `<button type="button" class="quiz2-toggle" onclick="toggleQuizAnswers(this)">Hide answers</button></span></div>` +
-         `<div class="quiz2-q">${formatCardText(v.question)}</div><div class="quiz2-opts">${opts}</div>${expl}</div>`;
+         `<div class="quiz2-q">${formatCardText(v.question)}</div><div class="quiz2-opts">${opts}</div>${expl}${publicLinkHtml(q && q.public_url, "Quiz page")}</div>`;
 }
 
 
@@ -4549,7 +4562,7 @@ function timingChips(c) {
   }
   html += `<span class="script-meta-badge timing-badge" title="Planned length of this card">${c.duration_mins}m</span>`;
   if (c.spoken_words !== null && c.spoken_words !== undefined && c.words_max) {
-    const reads = c.spoken_words / SPEAKING_WORDS_PER_MINUTE;
+    const reads = c.spoken_words / (c.pace_wpm || SPEAKING_WORDS_PER_MINUTE);
     html += c.spoken_words > c.words_max
       ? `<span class="script-meta-badge" style="background:#fee2e2;color:#991b1b;" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Over time: reads in ~${reads.toFixed(1)} min</span>`
       : `<span class="script-meta-badge" style="background:#dcfce7;color:#166534;" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Fits: ~${reads.toFixed(1)} min</span>`;
@@ -4755,7 +4768,7 @@ function renderCodeTrace(c) {
     return "";
   }
   const payload = Object.assign({}, run.trace, { stdout: run.stdout || "", status: run.status, error: run.stderr || "" });
-  return `<div class="code-trace" style="border-top: 1px solid #334155;" data-trace="${escapeHtml(JSON.stringify(payload))}"></div>`;
+  return `<div class="code-trace" style="border-top: 1px solid #334155;" data-trace="${escapeHtml(JSON.stringify(payload))}"></div>` + publicLinkHtml(c.code_public_url, "Walkthrough page");
 }
 
 function renderCodeRun(c) {
@@ -4884,6 +4897,7 @@ function renderCardsStream(cards) {
             <iframe class="animation-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeHtml(c.visual_caption || 'Animation')}"
               style="width: 100%; height: 480px; border: 0; border-radius: 10px;" srcdoc="${escapeHtml(c.visual_srcdoc || '')}"></iframe>
             <div class="visual-caption" style="margin-top: 6px; font-size: 0.82rem; color: var(--text-muted);">${escapeHtml(c.visual_caption || 'Interactive Simulation')}</div>
+            ${publicLinkHtml(c.visual_public_url, 'Animation page')}
           </div>
         `;
       } else if (c.visual_type === 'image') {
@@ -4893,6 +4907,7 @@ function renderCardsStream(cards) {
           <div class="visual-container" style="margin: 16px 0; text-align: center;">
             <img src="${escapeHtml(src)}" alt="${escapeHtml(c.visual_caption || '')}" style="max-width:100%; border-radius:8px;">
             <div class="visual-caption" style="margin-top: 6px; font-size: 0.82rem; color: var(--text-muted);">${escapeHtml(c.visual_caption || 'Conceptual Infographic')}</div>
+            ${publicLinkHtml(c.visual_public_url, 'Picture page')}
           </div>
         `;
       }
@@ -4972,7 +4987,7 @@ function renderCardsStream(cards) {
           <div class="script-section-meta-tags">
             <span class="sh-phase">${escapeHtml(c.pedagogical_phase)}</span>
             <span class="sh-time" title="Where this card sits on the class clock, and its planned length">${timeText}</span>
-            ${over ? `<span class="sh-over" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Reads in ~${(c.spoken_words / SPEAKING_WORDS_PER_MINUTE).toFixed(1)} min, over its time</span>` : ""}
+            ${over ? `<span class="sh-over" title="${c.spoken_words} words; this card's time holds about ${c.word_budget}">Reads in ~${(c.spoken_words / (c.pace_wpm || SPEAKING_WORDS_PER_MINUTE)).toFixed(1)} min, over its time</span>` : ""}
             ${approvalBadgeHtml}
           </div>
         </div>
@@ -4986,6 +5001,7 @@ function renderCardsStream(cards) {
         ${visualAt ? "" : visualHtml}
         ${codeAt ? "" : codeHtml}
         ${quizAt ? "" : quizHtml}
+        ${faqsCardHtml(c)}
         ${sourcesHtml}
 
         ${c.visual_missing ? `<div class="card-visual-missing" role="note">This card talks about a diagram, but it has none. <button type="button" class="script-card-action-btn" onclick="addCardVisual(${Number(c.card_index)})">Add the diagram</button></div>` : ""}
@@ -5042,6 +5058,7 @@ function generateScriptMarkdownString(cards) {
     if (c.content_script) {
       md += `${c.content_script}\n\n`;
     }
+    md += faqsMarkdown(c);
 
     if (c.visual_content) {
       if (c.visual_type === 'mermaid') {
@@ -5168,9 +5185,39 @@ function getCleanScriptFilename(ext) {
   return `${sanitized}_Script.${ext}`;
 }
 
+// The program, track and module of the open script, for the header of a download
+function dlHierarchy() {
+  const s = currentLoadedScript || {};
+  const parts = [s.program_name, s.track_name, s.module_name].filter(Boolean).join(" \u00b7 ");
+  return parts || (document.getElementById("studioProgTrack")?.textContent || "").trim();
+}
+// A card's text holds markers where its code, quiz and diagram go. A text download shows those blocks after the text, so a marker becomes a short pointer to them (or nothing when the card has no such block).
+function dlResolveMarkers(c, text) {
+  return String(text || "")
+    .replace(/\[\[\s*CODE\s*\]\]/gi, c.code_snippet ? "(The code is shown below.)" : "")
+    .replace(/\[\[\s*QUIZ\s*\]\]/gi, c.quiz ? "(The quiz is shown below.)" : "")
+    .replace(/\[\[\s*VISUAL\s*:[^\]]*\]\]/gi, c.visual_content ? "(The diagram is shown below.)" : "");
+}
+// The code a script teaches, as one source file: each card's code, and the code a quiz shows in its question
+const DL_CODE_FILE = { python: ["py", "#"], java: ["java", "//"], javascript: ["js", "//"], typescript: ["ts", "//"], cpp: ["cpp", "//"], "c++": ["cpp", "//"], c: ["c", "//"], csharp: ["cs", "//"], go: ["go", "//"], sql: ["sql", "--"], pseudocode: ["txt", "#"] };
+function dlCodeFile() {
+  const cards = currentLoadedCards || [];
+  const lang = String((cards.find(c => c.code_snippet && c.code_language) || {}).code_language || (currentLoadedScript || {}).code_language || "python").toLowerCase();
+  const [ext, comment] = DL_CODE_FILE[lang] || ["txt", "#"];
+  const bar = comment + " " + "=".repeat(78);
+  let text = `${bar}\n${comment} SCALER LIVE CODE IMPLEMENTATION\n${comment} Class: ${(currentLoadedScript?.class_title) || "Lecture"}\n${bar}\n\n`;
+  let any = false;
+  cards.forEach(c => {
+    if (c.code_snippet) { any = true; text += `${comment} --- Card ${c.card_index}: ${c.title} ---\n${c.code_snippet}\n\n`; }
+    const quizCode = [...String((c.quiz && c.quiz.question) || "").matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map(m => m[1].replace(/\s+$/, ""));
+    quizCode.forEach(code => { any = true; text += `${comment} --- Card ${c.card_index}: ${c.title} (the code in its quiz) ---\n${code}\n\n`; });
+  });
+  return { text, ext, any, lang };
+}
+
 function buildScriptPlainText(setupMarkdown = "") {
   const title = (currentLoadedScript?.class_title) || document.getElementById("studioClassTitle")?.textContent || "Lecture Script";
-  const hierarchy = document.getElementById("studioProgTrack")?.textContent || "";
+  const hierarchy = dlHierarchy();
   const duration = (currentLoadedScript?.duration_minutes) || document.getElementById("durationSelect")?.value || "90";
 
   let out = "================================================================================\n";
@@ -5191,10 +5238,12 @@ function buildScriptPlainText(setupMarkdown = "") {
       out += `[INSTRUCTOR STAGING CUE]:\n${c.stage_directions}\n\n`;
     }
 
-    out += `[SPOKEN LECTURE DIALOGUE]:\n${markdownToPlain(c.content_script)}\n\n`;
+    out += `[SPOKEN LECTURE DIALOGUE]:\n${markdownToPlain(dlResolveMarkers(c, c.content_script))}\n\n`;
+    out += faqsPlain(c);
 
     const note = dlVisualNote(c);
-    if (note) out += `[${note.toUpperCase()}]\n${c.visual_type === "mermaid" ? c.visual_content + "\n" : ""}\n`;
+    if (note) out += `[${note.split(/(https?:\/\/\S+)/).map((part, i) => i % 2 ? part : part.toUpperCase()).join("")}]\n\n`;       // the diagram's source code is for the Markdown and Web page downloads; a teleprompter text gets its caption only
+    dlPageNotes(c).forEach(n => { out += `[${n.split(/(https?:\/\/\S+)/).map((part, i) => i % 2 ? part : part.toUpperCase()).join("")}]\n\n`; });
 
     if (c.code_snippet) {
       out += `[CODE IMPLEMENTATION (${c.code_language || 'python'})]:\n${c.code_snippet}\n\n`;
@@ -5253,18 +5302,30 @@ function renderDynamicDownloadMenu() {
       <span class="download-item-ext">${ext}</span>
     </button>`;
   let html = item("pdf", "PDF document", ".PDF", "Diagrams, code and quizzes");
-  html += item("doc", "Word document", ".DOC", "Diagrams, code and quizzes");
+  html += item("doc", "Word document", ".DOCX", "Diagrams, code and quizzes");
   html += item("html", "Web page", ".HTML", "Everything, and the animations play");
   html += item("markdown", "Markdown", ".MD", "Text, diagrams as code");
   html += item("txt", "Plain text for the teleprompter", ".TXT");
-  if ((currentLoadedCards || []).some(c => !!c.code_snippet)) html += item("code", "Code only", ".PY");
-  if (ctx.isDataScienceOrAI) html += item("colab", "Jupyter / Colab notebook", ".IPYNB");
+  const codeFile = dlCodeFile();
+  if (codeFile.any) html += item("code", "Code only", "." + codeFile.ext.toUpperCase());
+  const pythonCode = (currentLoadedCards || []).some(c => c.code_snippet && /^(python|py)?$/i.test(String(c.code_language || "python")));
+  if (ctx.isDataScienceOrAI || pythonCode) html += item("colab", "Jupyter / Colab notebook", ".IPYNB");
+  const share = (fmt, label, ext) => `
+    <button type="button" class="download-item-btn" onclick="shareScript('${fmt}')">
+      <span>${label}</span>
+      <span class="download-item-ext">${ext}</span>
+    </button>`;
+  html += `<div class="dl-share-head">Share as a file (opens the Mac share sheet)</div>`;
+  html += share("doc", "Word document", ".DOCX") + share("html", "Web page", ".HTML") + share("markdown", "Markdown", ".MD") + share("txt", "Plain text", ".TXT");
+  if (ctx.isDataScienceOrAI || pythonCode) html += share("colab", "Jupyter / Colab notebook", ".IPYNB");
   menu.innerHTML = html;
 }
 
 // ---- what every format carries: the cards, the diagrams, a note where an animation plays, the code with what it printed, the quizzes, and the setup checklist
 const dlSleep = (ms) => new Promise(r => setTimeout(r, ms));
+let dlShareNext = false;                                   // set by the Share items: the next finished file goes to the share dialog instead of Downloads
 function dlSave(blob, name) {
+  if (dlShareNext) { dlShareNext = false; dlShareDialog(blob, name); return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = name; a.click();
@@ -5283,33 +5344,75 @@ function dlRunText(c) {
   const text = ((run.stdout || "").trim() || (run.stderr || "").trim() || run.reason || "").slice(0, 3000);
   return text ? { label, text } : null;
 }
+// A link to this script in the tool, for the formats that cannot play an animation. Whoever opens it signs in as usual.
+// The public link of a published animation or picture, shown under it with a Copy button (empty until it is published)
+function publicLinkShort(u) {                      // host, then only the file name: it fits on one line and still says where it goes
+  try { const x = new URL(u), parts = x.pathname.split("/").filter(Boolean); return x.host + (parts.length > 1 ? "/\u2026/" : "/") + (parts[parts.length - 1] || ""); } catch (e) { return u; }
+}
+function publicLinkHtml(url, label) {
+  const u = safeUrl(url || "");
+  if (!url || !u) return "";
+  const e = escapeHtml(u);
+  return `<div class="public-link-row"><span class="pl-label">${escapeHtml(label || "Public link")}</span>` +
+    `<a class="pl-url" href="${e}" target="_blank" rel="noopener noreferrer" title="${e}">${escapeHtml(publicLinkShort(u))}</a>` +
+    `<button type="button" class="pl-copy" onclick="navigator.clipboard.writeText('${e}').then(() => { this.textContent = 'Copied'; setTimeout(() => { this.textContent = 'Copy link'; }, 1500); })">Copy link</button></div>`;
+}
+// The note with its web address as a real link: <a> in the Word/HTML downloads, [text](url) in Markdown cells. Plain text (.txt) keeps the bare address.
+function dlLinkHtml(text) {
+  return escapeHtml(text).replace(/(https?:\/\/[^\s<]+?)(?=[.,;)]*(?:\s|$))/g, (u) => `<a href="${u}">${u}</a>`);
+}
+function dlLinkMd(text) {
+  return text.replace(/(https?:\/\/\S+?)(?=[.,;)]*(?:\s|$))/g, (u) => `[${u}](${u})`);
+}
+// The quiz and code walkthrough pages, when they are published: one note each, for the downloads.
+function dlPageNotes(c) {
+  const notes = [];
+  if (c.code_public_url) notes.push(`Code walkthrough, step by step: ${c.code_public_url}`);
+  if (c.quiz && c.quiz.public_url) notes.push(`Quiz page, learners can try it: ${c.quiz.public_url}`);
+  return notes;
+}
 function dlVisualNote(c) {
   if (!c.visual_content) return "";
   const cap = c.visual_caption || "";
-  if (c.visual_type === "animation") return `Interactive animation${cap ? ": " + cap : ""}. It plays in the Web page download.`;
+  if (c.visual_type === "animation") return `Interactive animation${cap ? ": " + cap : ""}. ` + (c.visual_public_url ? `Play it here: ${c.visual_public_url}` : "No public link yet. Approve the animation in the tool to get one. It plays in the Web page download.");
   if (c.visual_type === "mermaid") return `Diagram${cap ? ": " + cap : ""}`;
-  if (c.visual_type === "image") return `Picture${cap ? ": " + cap : ""}`;
+  if (c.visual_type === "image") return `Picture${cap ? ": " + cap : ""}` + (c.visual_public_url ? `. View it here: ${c.visual_public_url}` : "");
   return "";
 }
 // The diagrams already drawn on the page, as pictures, keyed by card index. A diagram that cannot be turned into a picture is left out and its source is used instead.
+// Each diagram as a picture for the Word download. The diagram is drawn again just for this, with plain text labels and a font every computer has:
+// the on-screen version uses a web font and HTML labels, and as a loose picture those come out wider than their boxes, so the words were cut off.
 async function dlDiagramPictures() {
   const out = {};
   const cards = (currentLoadedCards || []).filter(c => c.visual_type === "mermaid" && c.visual_content);
-  const svgs = Array.from(document.querySelectorAll("#cardsStream .visual-container .mermaid svg"));
-  for (let i = 0; i < cards.length && i < svgs.length; i++) {
-    try {
-      const svg = svgs[i], rect = svg.getBoundingClientRect();
-      const w = Math.max(200, Math.ceil(rect.width)), h = Math.max(120, Math.ceil(rect.height));
-      const clone = svg.cloneNode(true);
-      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg"); clone.setAttribute("width", w); clone.setAttribute("height", h);
-      const img = new Image();
-      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(clone)); });
-      const canvas = document.createElement("canvas");
-      canvas.width = w * 2; canvas.height = h * 2;
-      const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      out[cards[i].card_index] = { data: canvas.toDataURL("image/png"), w, h };
-    } catch (e) { /* this diagram falls back to its source */ }
+  if (!window.mermaid || !cards.length) return out;
+  const wasDark = document.body.classList.contains("dark-theme");
+  try {
+    mermaid.initialize({
+      startOnLoad: false, theme: "default", securityLevel: "strict", htmlLabels: false,
+      themeVariables: { fontSize: "16px", fontFamily: "Arial, Helvetica, sans-serif" },
+      flowchart: { htmlLabels: false, useMaxWidth: false, nodeSpacing: 40, rankSpacing: 50, padding: 12 }
+    });
+    for (let i = 0; i < cards.length; i++) {
+      try {
+        const { svg: markup } = await mermaid.render("dlpic" + i + "x" + Date.now().toString(36), cards[i].visual_content);
+        const svg = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
+        const vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+        const w = Math.max(200, Math.ceil(vb.length === 4 && vb[2] > 0 ? vb[2] : parseFloat(svg.getAttribute("width")) || 600));
+        const h = Math.max(120, Math.ceil(vb.length === 4 && vb[3] > 0 ? vb[3] : parseFloat(svg.getAttribute("height")) || 400));
+        svg.setAttribute("xmlns", "http://www.w3.org/2000/svg"); svg.setAttribute("width", w); svg.setAttribute("height", h); svg.removeAttribute("style");
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(svg)); });
+        const scale = Math.min(2, 1600 / w);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        out[cards[i].card_index] = { data: canvas.toDataURL("image/png"), w, h };
+      } catch (e) { /* this diagram falls back to its source */ }
+    }
+  } finally {
+    applyTheme(wasDark ? "dark" : "light");                                  // put the on-screen diagram settings back
   }
   return out;
 }
@@ -5323,6 +5426,19 @@ function dlWordFile(html, images) {
     out += `--${b}\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-Location: file:///C:/diagram${i + 1}.png\r\n\r\n${wrap(im.data.split(",")[1])}\r\n\r\n`;
   });
   return out + `--${b}--`;
+}
+// The saved web page draws its diagrams with a library that is normally loaded from the internet. Put a copy inside the page so the diagrams also draw offline;
+// when the copy cannot be fetched now, the page keeps the online link and still works with a connection.
+const DL_MERMAID_TAG = '<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>';
+async function dlInlineDiagramLibrary(html) {
+  if (!html.includes(DL_MERMAID_TAG)) return html;
+  try {
+    const r = await fetch("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js");
+    if (!r.ok) return html;
+    const js = await r.text();
+    if (js.length < 100000) return html;                                   // not the library
+    return html.replace(DL_MERMAID_TAG, () => "<script>" + js.replace(/<\/script/gi, "<\\/script") + "</script>");
+  } catch (e) { return html; }
 }
 async function dlPrintPdf(scriptId = currentScriptId) {
   try {
@@ -5368,7 +5484,7 @@ window.downloadScript = async function (format) {
       const r = await fetch(`${API_BASE}/scripts/${currentScriptId}/export/html`);
       if (!r.ok) throw new Error(`the server answered ${r.status}`);
       const data = await r.json();
-      dlSave(new Blob([data.html], { type: "text/html;charset=utf-8" }), data.filename || getCleanScriptFilename("html"));
+      dlSave(new Blob([await dlInlineDiagramLibrary(data.html)], { type: "text/html;charset=utf-8" }), data.filename || getCleanScriptFilename("html"));
     } else if (format === "txt") {
       const setup = await dlSetupMarkdown();
       dlSave(new Blob([buildScriptPlainText(setup)], { type: "text/plain;charset=utf-8" }), getCleanScriptFilename("txt"));
@@ -5376,10 +5492,9 @@ window.downloadScript = async function (format) {
       const setup = await dlSetupMarkdown();
       dlSave(new Blob([JSON.stringify(generateJupyterNotebook(setup), null, 2)], { type: "application/x-ipynb+json;charset=utf-8" }), getCleanScriptFilename("ipynb"));
     } else if (format === "code") {
-      const codeBlocks = (currentLoadedCards || []).filter(c => !!c.code_snippet);
-      let text = `# ==============================================================================\n# SCALER LIVE CODE IMPLEMENTATION\n# Class: ${(currentLoadedScript?.class_title) || "Lecture"}\n# ==============================================================================\n\n`;
-      codeBlocks.forEach(c => { text += `# --- Card ${c.card_index}: ${c.title} ---\n${c.code_snippet}\n\n`; });
-      dlSave(new Blob([text], { type: "text/x-python;charset=utf-8" }), getCleanScriptFilename("py"));
+      const file = dlCodeFile();
+      if (!file.any) { alert("This script has no code to download."); return; }
+      dlSave(new Blob([file.text], { type: "text/plain;charset=utf-8" }), getCleanScriptFilename(file.ext));
     } else if (format === "doc") {
       showLoader("Building the Word document...");
       await dlWord();
@@ -5387,9 +5502,56 @@ window.downloadScript = async function (format) {
   } catch (err) {
     alert("The download did not finish: " + (err.message || err));
   } finally {
+    dlShareNext = false;
     hideLoader();
   }
 };
+
+// Share a script as a file: build it as for a download, then offer the Mac share sheet (Mail, Messages, AirDrop, Drive...) with the file attached
+window.shareScript = function (format) {
+  dlShareNext = true;
+  return window.downloadScript(format);
+};
+const DL_MIME = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", html: "text/html", md: "text/markdown",
+  txt: "text/plain", ipynb: "application/x-ipynb+json", py: "text/x-python", pdf: "application/pdf"
+};
+function dlShareDialog(blob, name) {
+  document.getElementById("dlShareOverlay")?.remove();
+  const ext = String(name).split(".").pop().toLowerCase();
+  const file = new File([blob], name, { type: DL_MIME[ext] || blob.type || "application/octet-stream" });
+  const canShare = !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
+  const wrap = document.createElement("div");
+  wrap.id = "dlShareOverlay";
+  wrap.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10000;display:flex;align-items:center;justify-content:center;";
+  const btn = "padding:9px 16px;border-radius:8px;font-size:.9rem;font-weight:600;cursor:pointer;border:1px solid #cbd5e1;background:#fff;color:#0f172a;";
+  wrap.innerHTML = `<div role="dialog" aria-label="Share the script" style="background:#fff;color:#0f172a;border-radius:12px;padding:22px 24px;width:min(460px,92vw);box-shadow:0 12px 36px rgba(0,0,0,.25);font-family:inherit;">
+    <div style="font-size:1.05rem;font-weight:700;margin-bottom:6px;">Your file is ready</div>
+    <div style="font-size:.88rem;color:#475569;word-break:break-all;margin-bottom:12px;">${escapeHtml(name)} (${Math.max(1, Math.round(blob.size / 1024))} KB)</div>
+    <div id="dlShareMsg" style="font-size:.85rem;color:#475569;margin-bottom:14px;">${canShare
+      ? "Choose Share to send it with Mail, Messages, AirDrop or any app on your Mac. The file goes only to the people you pick."
+      : "This browser cannot open the Mac share sheet. Choose Save to Mac, then attach the saved file to an email or message (Safari or a recent Chrome can open the share sheet)."}</div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
+      <button type="button" id="dlShareClose" style="${btn}">Close</button>
+      <button type="button" id="dlShareSave" style="${btn}">Save to Mac</button>
+      ${canShare ? `<button type="button" id="dlShareGo" style="${btn}background:#2563eb;border-color:#2563eb;color:#fff;">Share...</button>` : ""}
+    </div></div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+  document.getElementById("dlShareClose").onclick = close;
+  document.getElementById("dlShareSave").onclick = () => { dlShareNext = false; dlSave(blob, name); close(); };
+  const go = document.getElementById("dlShareGo");
+  if (go) go.onclick = async () => {                       // this click is the fresh tap the browser needs before it opens the share sheet
+    try {
+      await navigator.share({ files: [file], title: name.replace(/\.[^.]+$/, "").replace(/_/g, " ") });
+      close();
+    } catch (err) {
+      if (err && err.name === "AbortError") return;        // the person closed the share sheet
+      document.getElementById("dlShareMsg").textContent = "The share sheet could not open (" + (err.message || err.name) + "). Choose Save to Mac and attach the file instead.";
+    }
+  };
+}
 
 async function dlWord() {
   const title = (currentLoadedScript?.class_title) || document.getElementById("studioClassTitle")?.textContent || "Lecture Script";
@@ -5439,34 +5601,234 @@ async function dlWord() {
     if (c.stage_directions) html += `<div class="cue"><div class="cue-tag">Instructor Staging Cue</div><div>${escapeHtml(c.stage_directions)}</div></div>`;
     html += `<div class="dialogue-title">Spoken Lecture Dialogue</div>`;
     html += formatCardText(c.content_script || "", c.sources);
+    if (cardFaqs(c).length) html += `<div class="cue"><div class="cue-tag">If a learner asks (instructor only, not read aloud)</div><ul>${cardFaqs(c).map(x => `<li><b>${escapeHtml(x.question)}</b> ${escapeHtml(x.answer)}</li>`).join("")}</ul></div>`;
     const pic = pictures[c.card_index];
     if (c.visual_type === "mermaid" && c.visual_content) {
       if (pic) {
         images.push(pic);
-        const w = Math.min(pic.w, 600), h = Math.round(pic.h * w / pic.w);
+        const w = Math.min(pic.w, 470), h = Math.round(pic.h * w / pic.w);          // a page holds about 5 inches across once its margins are taken off; wider and Word cuts the right side off
         html += `<div class="visual"><img src="file:///C:/diagram${images.length}.png" width="${w}" height="${h}" alt="${escapeHtml(c.visual_caption || "Diagram")}"><div class="visual-cap">${escapeHtml(c.visual_caption || "")}</div></div>`;
       } else {
-        html += `<div class="note"><b>${escapeHtml(dlVisualNote(c))}</b><pre>${escapeHtml(c.visual_content)}</pre></div>`;
+        html += `<div class="note"><b>${dlLinkHtml(dlVisualNote(c))}</b><pre>${escapeHtml(c.visual_content)}</pre></div>`;
       }
     } else if (c.visual_type === "image" && c.visual_content && /^https?:/i.test(c.visual_content)) {
       html += `<div class="visual"><img src="${escapeHtml(c.visual_content)}" width="560" alt="${escapeHtml(c.visual_caption || "")}"><div class="visual-cap">${escapeHtml(c.visual_caption || "")}</div></div>`;
     } else if (c.visual_content) {
-      html += `<div class="note">${escapeHtml(dlVisualNote(c))}</div>`;
+      html += `<div class="note">${dlLinkHtml(dlVisualNote(c))}</div>`;
     }
+    dlPageNotes(c).forEach(n => { html += `<div class="note">${dlLinkHtml(n)}</div>`; });
     if (c.code_snippet) {
       html += `<pre><code>${escapeHtml(c.code_snippet)}</code></pre>`;
       const run = dlRunText(c);
       if (run) html += `<div class="run"><b>${escapeHtml(run.label)}</b><pre>${escapeHtml(run.text)}</pre></div>`;
     }
-    if (c.quiz) html += quizDocHtml(c.quiz);
+    if (c.quiz && !c.quiz.public_url) html += quizDocHtml(c.quiz);       // a quiz that has its own page is shown as that link, not printed again
   });
   html += `<hr/><div class="footer">&mdash; End of Masterclass Lecture Script &mdash;</div></body></html>`;
-  dlSave(new Blob([dlWordFile(html, images)], { type: "application/msword" }), getCleanScriptFilename("doc"));
+  // A real .docx opens in Word on Windows and Mac, Google Docs, Pages and phones. The old "web page saved as .doc" opens reliably only in Word on Windows,
+  // so it is kept only as the fallback for when the converter library cannot be fetched.
+  try {
+    const D = await dlLoadDocxLib();
+    const file = await dlCleanZip(await D.Packer.toBlob(dlDocxBuild(D, html, images, title)));
+    dlSave(file, getCleanScriptFilename("docx"));
+  } catch (e) {
+    console.warn("docx build failed, saving the older .doc", e);
+    dlSave(new Blob([dlWordFile(html, images)], { type: "application/msword" }), getCleanScriptFilename("doc"));
+    alert("The Word converter could not load (check the internet connection), so this was saved in the older .doc format. It opens in Word on Windows only. Download again once online to get a .docx that opens everywhere.");
+  }
+}
+
+// ---- .docx: the same page the old Word download used, turned into real Word paragraphs, lists, boxes, code blocks, links and pictures ----
+function dlLoadScript(url, global) {
+  return new Promise((res, rej) => {
+    if (window[global]) { res(); return; }
+    const el = document.createElement("script");
+    el.src = url; el.onload = () => (window[global] ? res() : rej(new Error(global + " did not start"))); el.onerror = () => rej(new Error("could not load " + global));
+    document.head.appendChild(el);
+    setTimeout(() => rej(new Error(global + " took too long to load")), 20000);
+  });
+}
+async function dlLoadDocxLib() {
+  await dlLoadScript("https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js", "docx");
+  return window.docx;
+}
+// The library leaves empty folder entries inside the file. Word on a desktop does not mind, but email previews and cloud viewers (Drive, OneDrive, Outlook) can refuse
+// the file for them. Rewrite the file without them; if that cannot be done, the original file is still fine.
+async function dlCleanZip(blob) {
+  try {
+    await dlLoadScript("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js", "JSZip");
+    const src = await window.JSZip.loadAsync(blob), out = new window.JSZip();
+    for (const name of Object.keys(src.files).sort((a, b) => (b === "[Content_Types].xml") - (a === "[Content_Types].xml"))) {   // the content-types part goes first, as Office writes it
+      if (src.files[name].dir) continue;
+      out.file(name, await src.files[name].async("uint8array"), { createFolders: false, binary: true });
+    }
+    return await out.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: blob.type });
+  } catch (e) { console.warn("could not tidy the docx, keeping it as built", e); return blob; }
+}
+function dlDocxBuild(D, html, images, title) {
+  const FONT = "Calibri", MONO = "Consolas";
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const kids = [], lists = [];
+  const BLOCKS = new Set(["p", "div", "ul", "ol", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "table", "hr", "blockquote", "li"]);
+  const line = (color, size = 12, space = 8) => ({ style: D.BorderStyle.SINGLE, size, color, space });
+  const bar = { left: line("808080", 18, 8) };
+  const box = { top: line("808080"), bottom: line("808080"), left: line("808080"), right: line("808080") };
+  const dashed = Object.fromEntries(["top", "bottom", "left", "right"].map(k => [k, { style: D.BorderStyle.DASHED, size: 6, color: "808080", space: 6 }]));
+  const hex = (c) => { const m = String(c || "").match(/#([0-9a-f]{6})/i); return m ? m[1] : undefined; };
+  const bytes = (url) => { const bin = atob(url.split(",")[1]); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; };
+
+  // inline content: text, bold, italics, code, links, line breaks
+  const runs = (node, st = {}) => {
+    const out = [];
+    node.childNodes.forEach(n => {
+      if (n.nodeType === 3) {
+        let t = n.textContent.replace(/\s+/g, " ");
+        if (st.upper) t = t.toUpperCase();
+        if (t) out.push(new D.TextRun({ text: t, font: st.mono ? MONO : undefined, bold: st.b, italics: st.i, size: st.size, color: st.color }));
+      } else if (n.nodeType === 1) {
+        const tag = n.tagName.toLowerCase(), cls = n.classList;
+        if (tag === "br") { out.push(new D.TextRun({ break: 1 })); return; }
+        if (tag === "button" || tag === "script" || tag === "style") return;
+        const href = tag === "a" ? (n.getAttribute("href") || "") : "";
+        if (/^https?:/i.test(href)) {
+          out.push(new D.ExternalHyperlink({ link: href, children: [new D.TextRun({ text: n.textContent, color: "0563C1", underline: {}, size: st.size })] }));
+          return;
+        }
+        out.push(...runs(n, {
+          ...st,
+          b: st.b || tag === "b" || tag === "strong" || /bold|[6-9]00/.test(n.style?.fontWeight || "") || cls.contains("sme-gap") || cls.contains("callout-label"),
+          i: st.i || tag === "i" || tag === "em",
+          mono: st.mono || tag === "code",
+          upper: st.upper || cls.contains("callout-label"),
+          size: cls.contains("callout-label") ? 18 : st.size,
+          color: hex(n.style?.color) || st.color
+        }));
+      }
+    });
+    return out;
+  };
+  const para = (children, opts = {}, ctx = {}) => new D.Paragraph({
+    children: children.length ? children : [new D.TextRun("")],
+    spacing: { after: 100, line: 288 },
+    ...(ctx.border ? { border: ctx.border } : {}),
+    ...(ctx.indent ? { indent: { left: ctx.indent } } : {}),
+    ...opts
+  });
+  const indentOf = (el) => { const px = parseInt(el.style?.marginLeft || "0", 10); return px > 0 ? px * 15 : 0; };
+
+  const addList = (el, ctx, level = 0) => {
+    const ordered = el.tagName.toLowerCase() === "ol";
+    let ref = "bullets";
+    if (ordered) { ref = "num" + lists.length; lists.push(ref); }
+    [...el.children].forEach(li => {
+      if (li.tagName.toLowerCase() !== "li") return;
+      const clone = li.cloneNode(true);
+      clone.querySelectorAll("ul,ol").forEach(x => x.remove());
+      kids.push(para(runs(clone), { numbering: { reference: ref, level }, spacing: { after: 60, line: 288 } }, ctx));
+      li.querySelectorAll(":scope > ul, :scope > ol").forEach(sub => addList(sub, ctx, Math.min(level + 1, 3)));
+    });
+  };
+  const addCode = (text, ctx) => {
+    const rows = String(text).replace(/\t/g, "    ").replace(/\n+$/, "").split("\n");
+    rows.forEach((ln, i) => kids.push(new D.Paragraph({
+      children: [new D.TextRun({ text: ln, font: MONO, size: 19 })],
+      spacing: { after: i === rows.length - 1 ? 140 : 0, line: 252 },
+      shading: { type: D.ShadingType.CLEAR, fill: "F4F4F4", color: "auto" },
+      border: box
+    })));
+  };
+  const addTable = (el, ctx) => {
+    const rows = [...el.querySelectorAll("tr")];
+    if (!rows.length) return;
+    const cols = Math.max(...rows.map(r => r.children.length)), w = Math.floor(9000 / cols);
+    kids.push(new D.Table({
+      width: { size: w * cols, type: D.WidthType.DXA }, columnWidths: Array(cols).fill(w),
+      rows: rows.map(r => new D.TableRow({
+        children: [...r.children].map(c => new D.TableCell({
+          width: { size: w, type: D.WidthType.DXA },
+          shading: c.tagName.toLowerCase() === "th" ? { type: D.ShadingType.CLEAR, fill: "EDEDED", color: "auto" } : undefined,
+          children: [new D.Paragraph({ children: runs(c, { size: 20, b: c.tagName.toLowerCase() === "th" }), spacing: { after: 40 } })]
+        }))
+      }))
+    }));
+    kids.push(new D.Paragraph({ children: [], spacing: { after: 100 } }));
+  };
+
+  const block = (el, ctx = {}) => {
+    const tag = el.tagName.toLowerCase(), cls = el.classList;
+    if (["script", "style", "button", "head", "title"].includes(tag)) return;
+    if (tag === "h1") { kids.push(para(runs(el), { heading: D.HeadingLevel.HEADING_1 })); return; }
+    if (tag === "h2") { kids.push(para(runs(el), { heading: D.HeadingLevel.HEADING_2, border: { bottom: line("808080", 6, 3) } })); return; }
+    if (tag === "h3" || tag === "h4" || tag === "h5" || tag === "h6") { kids.push(para(runs(el), { heading: D.HeadingLevel.HEADING_3 })); return; }
+    if (tag === "hr") { kids.push(new D.Paragraph({ children: [], spacing: { before: 120, after: 120 }, border: { bottom: line("A0A0A0", 6, 1) } })); return; }
+    if (tag === "ul" || tag === "ol") { addList(el, ctx); return; }
+    if (tag === "table") { addTable(el, ctx); return; }
+    if (tag === "pre") { addCode(el.textContent, ctx); return; }
+    if (cls.contains("visual")) {                               // a picture and its caption
+      const img = el.querySelector("img");
+      const m = img && (img.getAttribute("src") || "").match(/diagram(\d+)\.png/);
+      const pic = m && images[Number(m[1]) - 1];
+      if (pic) {
+        const w = Number(img.getAttribute("width")) || Math.min(pic.w, 470), h = Number(img.getAttribute("height")) || Math.round(pic.h * w / pic.w);
+        kids.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 120, after: 60 }, children: [new D.ImageRun({ data: bytes(pic.data), transformation: { width: w, height: h } })] }));
+      } else if (img && /^https?:/i.test(img.getAttribute("src") || "")) {
+        const u = img.getAttribute("src");
+        kids.push(para([new D.TextRun({ text: "Picture: " }), new D.ExternalHyperlink({ link: u, children: [new D.TextRun({ text: u, color: "0563C1", underline: {} })] })]));
+      }
+      const cap = el.querySelector(".visual-cap");
+      if (cap && cap.textContent.trim()) kids.push(new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: runs(cap, { size: 19, color: "404040" }) }));
+      return;
+    }
+    // a div or paragraph: boxes and bars first, then plain text
+    let next = ctx;
+    if (cls.contains("cue") || cls.contains("card-callout") || cls.contains("run")) next = { ...ctx, border: bar };
+    else if (cls.contains("quiz")) next = { ...ctx, border: box };
+    else if (cls.contains("note")) next = { ...ctx, border: dashed };
+    const hasBlocks = [...el.children].some(c => BLOCKS.has(c.tagName.toLowerCase()));
+    if (hasBlocks) {
+      [...el.childNodes].forEach(n => {
+        if (n.nodeType === 1) block(n, next);
+        else if (n.nodeType === 3 && n.textContent.trim()) kids.push(para(runs({ childNodes: [n] }), {}, next));
+      });
+      return;
+    }
+    let st = {};
+    if (cls.contains("cue-tag") || cls.contains("dialogue-title")) st = { b: true, size: 18, color: "404040", upper: true };
+    else if (cls.contains("stage-cue")) st = { i: true, color: "404040" };
+    else if (cls.contains("footer")) st = { size: 18, color: "404040" };
+    else if (cls.contains("meta-banner")) st = { size: 20, color: "404040" };
+    const align = cls.contains("footer") ? { alignment: D.AlignmentType.CENTER, spacing: { before: 240 } } : {};
+    const own = { ...next, indent: indentOf(el) || next.indent };
+    const rs = runs(el, { ...st, color: hex(el.style?.color) || st.color });
+    if (rs.length) kids.push(para(rs, align, own));
+  };
+  [...page.body.children].forEach(el => block(el));
+
+  const numbering = [{
+    reference: "bullets",
+    levels: [0, 1, 2, 3].map(l => ({ level: l, format: D.LevelFormat.BULLET, text: l % 2 ? "◦" : "•", alignment: D.AlignmentType.LEFT, style: { paragraph: { indent: { left: 540 + l * 360, hanging: 270 } } } }))
+  }, ...lists.map(ref => ({
+    reference: ref,
+    levels: [0, 1, 2, 3].map(l => ({ level: l, format: D.LevelFormat.DECIMAL, text: `%${l + 1}.`, alignment: D.AlignmentType.LEFT, style: { paragraph: { indent: { left: 540 + l * 360, hanging: 360 } } } }))
+  }))];
+  return new D.Document({
+    creator: "Scaler Script Generator", title,
+    styles: {
+      default: { document: { run: { font: FONT, size: 22 } } },
+      paragraphStyles: [
+        { id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true, run: { font: FONT, size: 44, bold: true, color: "000000" }, paragraph: { spacing: { before: 120, after: 80 }, keepNext: true } },
+        { id: "Heading2", name: "Heading 2", basedOn: "Normal", next: "Normal", quickFormat: true, run: { font: FONT, size: 28, bold: true, color: "000000" }, paragraph: { spacing: { before: 400, after: 120 }, keepNext: true } },
+        { id: "Heading3", name: "Heading 3", basedOn: "Normal", next: "Normal", quickFormat: true, run: { font: FONT, size: 24, bold: true, color: "000000" }, paragraph: { spacing: { before: 240, after: 80 }, keepNext: true } }
+      ]
+    },
+    numbering: { config: numbering },
+    sections: [{ properties: { page: { margin: { top: 1134, bottom: 1134, left: 1247, right: 1247 } } }, children: kids }]
+  });
 }
 
 function generateJupyterNotebook(setupMarkdown = "") {
   const title = (currentLoadedScript?.class_title) || document.getElementById("studioClassTitle")?.textContent || "Lecture Notebook";
-  const hierarchy = document.getElementById("studioProgTrack")?.textContent || "";
+  const hierarchy = dlHierarchy();
   const duration = (currentLoadedScript?.duration_minutes) || "90";
 
   const cells = [
@@ -5489,10 +5851,12 @@ function generateJupyterNotebook(setupMarkdown = "") {
     if (c.stage_directions) {
       mdContent += `> **Instructor Cue:** ${c.stage_directions}\n\n`;
     }
-    mdContent += `### Spoken Lecture Concept\n${c.content_script}\n\n`;
+    mdContent += `### Spoken Lecture Concept\n${dlResolveMarkers(c, c.content_script)}\n\n`;
+    mdContent += faqsMarkdown(c);
 
     const vnote = dlVisualNote(c);
-    if (vnote) mdContent += `*${vnote}*\n\n` + (c.visual_type === "mermaid" ? "```mermaid\n" + c.visual_content + "\n```\n\n" : "");
+    if (vnote) mdContent += `*${dlLinkMd(vnote)}*\n\n` + (c.visual_type === "mermaid" ? "```mermaid\n" + c.visual_content + "\n```\n\n" : "");
+    dlPageNotes(c).forEach(n => { mdContent += `*${dlLinkMd(n)}*\n\n`; });
     cells.push({
       cell_type: "markdown",
       metadata: { colab_type: "text" },
@@ -5506,6 +5870,13 @@ function generateJupyterNotebook(setupMarkdown = "") {
         metadata: { colab: {} },
         outputs: [],
         source: c.code_snippet.split("\n").map((line, idx, arr) => idx === arr.length - 1 ? line : line + "\n")
+      });
+    }
+
+    if (c.quiz) {
+      [...String(c.quiz.question || "").matchAll(/```(python|py)?[ \t]*\n([\s\S]*?)```/g)].forEach(m => {
+        const code = m[2].replace(/\s+$/, "");
+        if (code) cells.push({ cell_type: "code", execution_count: null, metadata: { colab: {} }, outputs: [], source: code.split("\n").map((line, idx, arr) => idx === arr.length - 1 ? line : line + "\n") });
       });
     }
 
@@ -5679,6 +6050,32 @@ function renderEditCardParts(card) {
 function closeEditCardModal() { document.getElementById("cardEditModal")?.classList.add("hidden"); }
 window.closeEditCardModal = closeEditCardModal;
 
+// The instructor-only "If a learner asks" list of a card: [{question, answer}], shown beside the card and in the downloads, never part of the spoken text.
+function cardFaqs(c) { return Array.isArray(c && c.learner_faqs) ? c.learner_faqs.filter(f => f && f.question && f.answer) : []; }
+function faqsAsText(list) { return list.map(f => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n"); }
+function faqsFromText(text) {
+  const out = [];
+  String(text || "").split(/\n\s*\n/).forEach(block => {
+    const m = block.match(/^\s*Q:\s*([\s\S]*?)\n\s*A:\s*([\s\S]+)$/i);
+    if (m && m[1].trim() && m[2].trim()) out.push({ question: m[1].replace(/\s+/g, " ").trim(), answer: m[2].replace(/\s+/g, " ").trim() });
+  });
+  return out.slice(0, 4);
+}
+function faqsMarkdown(c) {
+  const f = cardFaqs(c);
+  return f.length ? `> **If a learner asks (instructor only, not read aloud)**\n>\n` + f.map(x => `> - **${x.question}** ${x.answer}`).join("\n") + "\n\n" : "";
+}
+function faqsPlain(c) {
+  const f = cardFaqs(c);
+  return f.length ? `[IF A LEARNER ASKS - INSTRUCTOR ONLY, NOT READ ALOUD]:\n` + f.map(x => `- ${x.question} ${x.answer}`).join("\n") + "\n\n" : "";
+}
+function faqsCardHtml(c) {
+  const f = cardFaqs(c);
+  if (!f.length) return "";
+  return `<details class="learner-faqs"><summary>If a learner asks <span>instructor only, not read aloud</span></summary><ul>` +
+    f.map(x => `<li><strong>${escapeHtml(x.question)}</strong> ${escapeHtml(x.answer)}</li>`).join("") + `</ul></details>`;
+}
+
 window.openCardEditModal = function (cardId) {
 
   const card = currentLoadedCards.find(c => c.id === cardId);
@@ -5690,6 +6087,7 @@ window.openCardEditModal = function (cardId) {
   document.getElementById("editCardMinutes").value = card.duration_mins || "";
   document.getElementById("editCardMinutes").dataset.was = String(card.duration_mins || "");
   document.getElementById("editCardStageDir").value = card.stage_directions || "";
+  document.getElementById("editCardFaqs").value = faqsAsText(cardFaqs(card));
   document.getElementById("editCardScript").value = card.content_script;
   document.getElementById("editCardCode").value = card.code_snippet || "";
   renderEditCardParts(card);
@@ -5701,6 +6099,9 @@ async function onSaveCardEdit() {
   const cardId = document.getElementById("editCardId").value;
   const title = document.getElementById("editCardTitle").value;
   const stageDir = document.getElementById("editCardStageDir").value;
+  const faqBox = document.getElementById("editCardFaqs");
+  const faqs = faqsFromText(faqBox.value);
+  if (faqBox.value.trim() && !faqs.length) { alert("Write each learner question as two lines, Q: the question, then A: the answer, with a blank line between questions."); return; }
   const scriptText = document.getElementById("editCardScript").value;
   const code = document.getElementById("editCardCode").value;
   const minsBox = document.getElementById("editCardMinutes");
@@ -5719,6 +6120,7 @@ async function onSaveCardEdit() {
       body: JSON.stringify({
         title: title,
         stage_directions: stageDir,
+        learner_faqs: faqs,
         content_script: scriptText,
         code_snippet: code,
         ...(minsChanged ? { duration_mins: mins } : {})
@@ -6029,13 +6431,7 @@ async function onExportMarkdown() {
     const res = await fetch(`${API_BASE}/scripts/${currentScriptId}/export/markdown`);
     const data = await res.json();
 
-    const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = data.filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    dlSave(new Blob([data.markdown], { type: "text/markdown;charset=utf-8" }), data.filename);
   } catch (err) {
     alert("Error exporting markdown: " + err);
   } finally {
@@ -8808,7 +9204,7 @@ async function renderTatPanel(boxId, quiet = false) {
     const isAdmin = currentUser.role === "admin";
     const tile = (n, label) => `<div><span>${n}</span><label>${label}</label></div>`;
     const withTarget = d.programs.filter(p => p.target_days && p.approved);
-    const rows = d.programs.map(p => {
+    const rowHtml = (p) => {
       const pct = p.within_target_pct;
       const bar = pct === null || pct === undefined ? '<span class="sa-sub">No target set</span>' : `<div class="tat-bar" title="${pct}% of approved scripts were within the target"><span style="width:${pct}%"></span></div><span class="sa-sub">${pct}% within target</span>`;
       const target = p.target_days ? `${p.target_days} days` : "-";
@@ -8819,12 +9215,16 @@ async function renderTatPanel(boxId, quiet = false) {
         </details>` : "";
       return `<div class="tat-row">
         <div><div class="sa-class-title">${escapeHtml(p.name)}</div>${detail}</div>
-        <div>${p.approved}</div><div>${days(p.avg_days)}<div class="sa-sub">median ${days(p.median_days)}</div></div>
-        <div>${target}${isAdmin ? ` <a href="javascript:void(0)" class="tat-edit" onclick="tatSetTarget(${p.id}, ${p.target_days || 0})">${p.target_days ? "Change" : "Set"}</a>` : ""}</div>
+        <div>${p.approved}</div><div>${days(p.avg_days)}${p.avg_days === null || p.avg_days === undefined ? "" : `<div class="sa-sub">median ${days(p.median_days)}</div>`}</div>
+        <div>${target}${isAdmin ? ` <a href="javascript:void(0)" class="tat-edit" onclick="tatSetTarget(${p.id}, ${p.target_days || 0})">${p.target_days ? "Change" : "Set target"}</a>` : ""}</div>
         <div>${bar}</div><div>${mins(p.avg_author_minutes)}</div>
-        <div>${p.open}<div class="sa-sub">${p.waiting_owner} with the owner${p.oldest_open_days !== null && p.oldest_open_days !== undefined ? `, oldest ${p.oldest_open_days} d` : ""}</div></div>
+        <div>${p.open}<div class="sa-sub">${p.waiting_owner} with the owner${p.oldest_open_days !== null && p.oldest_open_days !== undefined ? `, <span class="${(p.target_days ? p.oldest_open_days > p.target_days : p.oldest_open_days >= 30) ? "tat-late" : ""}" title="${p.target_days ? "Older than the " + p.target_days + "-day target" : "Open for 30 days or more"}">oldest ${p.oldest_open_days} d</span>` : ""}</div></div>
       </div>`;
-    }).join("");
+    };
+    // programs with scripts come first, the busiest on top; the ones with nothing yet are folded away so the list shows what needs attention
+    const busy = d.programs.filter(p => p.open || p.approved).sort((a, b) => (b.open - a.open) || (b.approved - a.approved));
+    const idle = d.programs.filter(p => !(p.open || p.approved));
+    const rows = busy.map(rowHtml).join("") + (idle.length ? `<details class="tat-idle"><summary>${idle.length} ${idle.length === 1 ? "program" : "programs"} with no scripts yet</summary>${idle.map(rowHtml).join("")}</details>` : "");
     box.innerHTML = `
       <div class="pm-stats tat-tiles">${tile(o.approved ?? 0, "Approved scripts")}${tile(days(o.avg_days), "Average turnaround")}${tile(withTarget.length ? `${Math.round(withTarget.reduce((n, p) => n + p.within_target_pct * p.approved, 0) / withTarget.reduce((n, p) => n + p.approved, 0))}%` : "-", "Within target")}${tile(mins(o.avg_author_minutes), "Average author time")}</div>
       <div class="sa-wrap">
@@ -9184,6 +9584,24 @@ async function loadAdminDashboardData() {
   }
 }
 
+// Narrow the users table by role and by what is typed; only the rows are hidden, nothing is reloaded
+window.setAdminUserRole = function (role) {
+  window.__auRole = role;
+  document.querySelectorAll("#adminUsersGroups .au-chip").forEach(c => { const on = c.dataset.chip === role; c.classList.toggle("on", on); c.setAttribute("aria-pressed", on ? "true" : "false"); });
+  filterAdminUsers();
+};
+window.filterAdminUsers = function () {
+  const q = (document.getElementById("adminUsersSearch")?.value || "").toLowerCase().trim();
+  const role = window.__auRole || "all";
+  let shown = 0;
+  document.querySelectorAll("#adminUsersGroups .au-row[data-role]").forEach(r => {
+    const ok = (role === "all" || r.dataset.role === role) && (!q || r.dataset.find.includes(q));
+    r.classList.toggle("hidden", !ok);
+    if (ok) shown += 1;
+  });
+  document.getElementById("adminUsersNone")?.classList.toggle("hidden", shown > 0);
+};
+
 // Render Admin Users Table
 async function renderAdminUsersTable() {
   const box = document.getElementById("adminUsersGroups");
@@ -9216,39 +9634,42 @@ async function renderAdminUsersTable() {
         byProgram[prog].length ? byProgram[prog].map(t => `<span class="track-tag-pill">${escapeHtml(t)}</span>`).join("")
           : muted(u.role === "mo" ? "Own modules and classes" : "No tracks assigned")]);
     };
-    const userRow = (u, n) => {
+    const userRow = (u) => {
       const rows = programRows(u);
       const programs = rows.length
         ? rows.map(([a, b]) => `<div class="au-prog"><div>${a}</div><div class="au-access">${b}</div></div>`).join("")
         : `<span class="au-none">No programs assigned</span>`;
-      return `<div class="au-row">
-        <div class="au-num">${n === null ? "" : n}</div>
+      return `<div class="au-row" data-role="${escapeHtml(u.role)}" data-find="${escapeHtml((u.name + " " + u.email).toLowerCase())}">
         <div class="au-user"><div class="au-name">${escapeHtml(u.name)}</div><div class="au-email">${escapeHtml(u.email)}</div></div>
+        <div class="au-role"><span class="role-tag-badge role-tag-${escapeHtml(u.role)}">${escapeHtml(getRoleLabel(u.role))}</span></div>
         <div class="au-programs">${programs}</div>
         <div class="au-actions">
           <button class="btn btn-secondary" onclick="openEditUserModal(${u.id})">Edit Scope</button>
-          <button class="btn btn-warning" onclick="deleteUserDirectly(${u.id}, '${escapeHtml(u.name)}')">Delete</button>
+          ${actionMenu([["Delete user", `deleteUserDirectly(${u.id}, ${jsArg(u.name)})`, true]])}
         </div>
       </div>`;
     };
-    // one box per role: Admin, Program Manager, Module Owner, SME / Author, then any other role. No number for admins; the others count 1, 2, 3 from the top of their box.
+    // one table for everyone, grouped by role in the order Admin, Program Manager, Module Owner, SME / Author, then any other role; the chips and the search narrow it
     const order = ["admin", "pm", "mo", "sme"];
     const roles = order.filter(r => byRole[r]).concat(Object.keys(byRole).filter(r => !order.includes(r)));
-    box.innerHTML = roles.map(r => `
-      <div class="au-group">
-        <div class="au-group-head">
-          <span class="role-tag-badge role-tag-${escapeHtml(r)}">${escapeHtml(getRoleLabel(r))}</span>
-          <span class="au-count">${byRole[r].length} user${byRole[r].length === 1 ? "" : "s"}</span>
-        </div>
+    const chip = (key, label, n, on) => `<button type="button" class="au-chip${on ? " on" : ""}" data-chip="${escapeHtml(key)}" aria-pressed="${on ? "true" : "false"}" onclick="setAdminUserRole('${escapeHtml(key)}')">${escapeHtml(label)} <b>${n}</b></button>`;
+    box.innerHTML = `
+      <div class="au-toolbar">
+        <input type="search" id="adminUsersSearch" class="form-control au-search" placeholder="Search name or email" oninput="filterAdminUsers()" aria-label="Search users">
+        <div class="au-chips" role="group" aria-label="Show one role">${chip("all", "All", allUsers.length, true)}${roles.map(r => chip(r, getRoleLabel(r), byRole[r].length, false)).join("")}</div>
+      </div>
+      <div class="au-group au-one">
         <div class="au-row au-cols">
-          <div class="au-num">${r === "admin" ? "" : "#"}</div>
           <div>User</div>
+          <div>Role</div>
           <div class="au-programs"><div class="au-prog"><div>Joined program</div><div>Access scope</div></div></div>
           <div class="au-actions"></div>
         </div>
-        ${byRole[r].map((u, i) => userRow(u, r === "admin" ? null : i + 1)).join("")}
-      </div>`).join("");
-  } catch (err) {
+        ${roles.map(r => byRole[r].map(u => userRow(u)).join("")).join("")}
+        <div id="adminUsersNone" class="sa-empty hidden">No one matches this search.</div>
+      </div>`;
+    window.__auRole = "all";
+    } catch (err) {
     box.innerHTML = `<div style="text-align:center; color:var(--danger-color); padding:16px;">Error loading users: ${err.message}</div>`;
   }
 }
@@ -9802,6 +10223,7 @@ window.filterAdminScriptsTable = function (keepVisible) {
   const from = val("adminScriptsFromDate");
   const to = val("adminScriptsToDate");
   const sort = val("adminScriptsSort") || "newest";
+  document.getElementById("adminScriptsDateBox")?.classList.toggle("has", !!(from || to));          // the Date button shows a dot while a date range is set
 
   let filtered = adminLoadedScripts || [];
   if (selectedProg) filtered = filtered.filter(s => String(s.program_id) === String(selectedProg));
@@ -9879,6 +10301,12 @@ window.renderAdminScriptsTable = function (scripts, keepVisible) {
   const approved = all.filter(s => s.status === "GTG").length;
   const hasCost = all.some(s => s.cost_usd !== undefined);          // only the administrator's request carries costs
   document.querySelector("#adminTabScripts .sa-table")?.classList.toggle("sa-no-cost", !hasCost);
+  const countEl = document.getElementById("adminScriptsCount");
+  if (countEl) {
+    const mo = all.filter(s => s.status === "MO Approval").length;
+    const n = (scripts || []).length;
+    countEl.textContent = `${all.length} script${all.length === 1 ? "" : "s"} \u00b7 ${mo} with a Module Owner \u00b7 ${approved} approved` + (n !== all.length ? ` \u00b7 showing ${n}` : "");
+  }
   if (!scripts || scripts.length === 0) {
     list.innerHTML = '<div class="sa-empty">No scripts match this search.</div>';
     return;
@@ -9920,7 +10348,7 @@ window.renderAdminScriptsTable = function (scripts, keepVisible) {
         <div class="sa-id">#${s.id}</div>
         <div class="sa-class">
           <div class="sa-class-title">${escapeHtml(s.class_title)}</div>
-          <div class="sa-sub">${escapeHtml(s.program_name)} &middot; ${escapeHtml(s.track_name)} &middot; ${escapeHtml(s.module_name)} &middot; ${s.duration_minutes} min</div>
+          <div class="sa-sub sa-trunc" title="${escapeHtml([s.program_name, s.track_name, s.module_name].filter(Boolean).join(" \u00b7 "))} \u00b7 ${s.duration_minutes} min">${escapeHtml(s.program_name)} &middot; ${escapeHtml(s.track_name)} &middot; ${escapeHtml(s.module_name)} &middot; ${s.duration_minutes} min</div>
         </div>
         <div class="sa-author">${escapeHtml(s.sme_name || "Unknown")}${s.sme_role ? `<div class="sa-sub">${roleShort(s.sme_role)}</div>` : ""}</div>
         <div><div>${day(s.created_at) || "-"}</div><div class="sa-sub">${time(s.created_at)}</div></div>
@@ -10509,6 +10937,7 @@ async function loadApiUsageData() {
       const b_ = summary.budget;
       hdrBadge.classList.remove("ok", "warn", "bad");
       hdrBadge.classList.add(b_.exceeded ? "bad" : (b_.warning ? "warn" : "ok"));
+      hdrBadge.textContent = `${usageMoney(b_.spent_usd, 2)} of ${usageMoney(b_.limit_usd, Number(b_.limit_usd) % 1 ? 2 : 0)}`;         // what it is out of, so the number means something at a glance
       hdrBadge.title = `${usageMoney(b_.spent_usd, 2)} of ${usageMoney(b_.limit_usd, 2)} budget used (${(Number(b_.used_fraction || 0) * 100).toFixed(0)}%)`;
     }
 
@@ -11441,3 +11870,11 @@ function startOutlineProgress(mins) {
     setTimeout(() => { box.classList.add("hidden"); }, ok ? 300 : 0);
   };
 }
+
+// "Open in new tab" buttons (frontend/visual_tools.js) on every diagram, animation and code walkthrough, as the cards are drawn
+(function () {
+  let timer = null;
+  const run = () => { timer = null; if (window.initVisualTools) window.initVisualTools(document); };
+  new MutationObserver(() => { if (!timer) timer = setTimeout(run, 300); }).observe(document.body, { childList: true, subtree: true });
+  setTimeout(run, 500);
+})();
